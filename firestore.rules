@@ -133,11 +133,77 @@ service cloud.firestore {
         && request.resource.data.fileNo.matches('^[0-9]{3}$');
     }
 
+    function incidentAnnouncement() {
+      return hasMidClearance()
+        && request.resource.data.keys().hasOnly(['text', 'createdAt', 'kind', 'incidentId', 'faction'])
+        && request.resource.data.kind == 'incident'
+        && request.resource.data.faction == '異常'
+        && request.resource.data.incidentId is string
+        && request.resource.data.incidentId.size() > 0
+        && request.resource.data.incidentId.size() < 80
+        && id == 'incident-' + request.resource.data.incidentId
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() < 120
+        && incidentAnnouncementText();
+    }
+
+    function incidentAnnouncementText() {
+      let incident = get(/databases/$(database)/documents/incidents/$(request.resource.data.incidentId)).data;
+      let author = get(/databases/$(database)/documents/characters/$(incident.authorCharacterId)).data;
+      let fileNo = author.get('fileNo', '');
+      let name = author.get('name', '');
+      return incident.status == 'active'
+        && incident.title is string
+        && incident.authorCharacterId is string
+        && author.faction == '異常'
+        && fileNo is string
+        && name is string
+        && request.resource.data.text == '檢測到異常' + fileNo + name + '造成' + incident.title + '請調查員前往處理';
+    }
+
     function probeFields() {
       return request.resource.data.keys().hasOnly(['text', 'createdAt', 'ephemeral'])
         && request.resource.data.ephemeral == true
         && request.resource.data.text == '測試123456789'
         && request.resource.data.createdAt == request.time;
+    }
+
+    function gradeOf(score) {
+      return score > 300 ? 'Ω'
+        : score <= 20 ? 'D'
+        : score <= 40 ? 'C'
+        : score <= 60 ? 'B'
+        : score <= 80 ? 'A'
+        : score <= 100 ? 'S'
+        : 'SS';
+    }
+
+    function gradeLabel(score) {
+      return score < 1 ? '' : gradeOf(score);
+    }
+
+    function clueBonus(clueCount, revealed) {
+      return (clueCount == 1 ? 20 : clueCount == 2 ? 10 : clueCount == 3 ? 5 : 0) * revealed;
+    }
+
+    function handlingThreat(before, score, clueCount, revealed) {
+      let bonus = clueBonus(clueCount, revealed);
+      let total = score + bonus;
+      return total * 2 > before
+        ? (before > total ? before - total : 0)
+        : total * 2 < before
+          ? before + total
+          : before;
+    }
+
+    function ownedCharacter(charId) {
+      return charId is string
+        && charId.size() > 0
+        && exists(/databases/$(database)/documents/characters/$(charId))
+        && get(/databases/$(database)/documents/characters/$(charId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/characters/$(charId)).data.status == 'bound';
     }
 
     match /users/{userId} {
@@ -175,6 +241,15 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.faction in ['調查員', '異常', '民眾', '議會'];
       allow update: if (hasMidClearance() && (reservedFor(charId) || fillEmptyFileNo()))
+        || (hasMidClearance()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sanity', 'sanityCap', 'updatedAt'])
+            && request.resource.data.sanity is int
+            && request.resource.data.sanity >= 0
+            && request.resource.data.sanity <= 4
+            && request.resource.data.sanityCap is int
+            && request.resource.data.sanityCap >= 3
+            && request.resource.data.sanityCap <= 4
+            && request.resource.data.updatedAt == request.time)
         || (signedIn()
             && resource.data.status == 'unassigned'
             && request.resource.data.status == 'bound'
@@ -212,7 +287,7 @@ service cloud.firestore {
         hasMidClearance()
         && id == 'probe-' + request.auth.uid
         && probeFields()
-      ) || (
+      ) || incidentAnnouncement() || (
         signedIn()
         && request.resource.data.keys().hasOnly(['text', 'createdAt', 'characterId', 'faction', 'fileNo', 'characterName'])
         && request.resource.data.text is string
@@ -296,6 +371,119 @@ service cloud.firestore {
           && request.resource.data.at == request.time)
       );
       allow delete: if false;
+    }
+
+    match /incidents/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['title', 'text', 'authorUid', 'authorCharacterId', 'authorName', 'victims', 'clues', 'point', 'media', 'revealed', 'status', 'threat', 'initialThreat', 'grade', 'handlings', 'pendingHandling', 'parserId', 'createdAt', 'updatedAt'])
+        && request.resource.data.media is map
+        && request.resource.data.media.keys().hasOnly(['url', 'items'])
+        && request.resource.data.media.url is string
+        && request.resource.data.media.url.size() >= 12
+        && request.resource.data.media.url.size() <= 500
+        && request.resource.data.media.url.matches('^https://.+$')
+        && request.resource.data.media.items is list
+        && request.resource.data.media.items.size() >= 1
+        && request.resource.data.media.items.size() <= 40
+        && request.resource.data.media.items[0].keys().hasOnly(['src', 'name', 'kind'])
+        && request.resource.data.media.items[0].src is string
+        && request.resource.data.media.items[0].src.size() > 8
+        && request.resource.data.media.items[0].src.size() <= 500
+        && request.resource.data.media.items[0].name is string
+        && request.resource.data.media.items[0].name.size() <= 120
+        && request.resource.data.media.items[0].kind in ['image', 'video', 'embed', 'drive']
+        && request.resource.data.point is map
+        && request.resource.data.point.keys().hasOnly(['x', 'y'])
+        && request.resource.data.point.x is number
+        && request.resource.data.point.x >= 0
+        && request.resource.data.point.x <= 1000
+        && request.resource.data.point.y is number
+        && request.resource.data.point.y >= 0
+        && request.resource.data.point.y <= 434.4
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 40
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 600
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.authorName is string
+        && ownedCharacter(request.resource.data.authorCharacterId)
+        && get(/databases/$(database)/documents/characters/$(request.resource.data.authorCharacterId)).data.faction == '異常'
+        && request.resource.data.victims is list
+        && request.resource.data.victims.size() <= 8
+        && request.resource.data.clues is list
+        && request.resource.data.clues.size() >= 1
+        && request.resource.data.clues.size() <= 3
+        && request.resource.data.revealed == 0
+        && request.resource.data.status == 'pending'
+        && request.resource.data.threat == 0
+        && request.resource.data.initialThreat == 0
+        && request.resource.data.grade == ''
+        && request.resource.data.handlings is list
+        && request.resource.data.handlings.size() == 0
+        && request.resource.data.pendingHandling == null
+        && request.resource.data.parserId == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if signedIn() && request.resource.data.updatedAt == request.time && (
+        (hasMidClearance()
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'active'
+          && request.resource.data.initialThreat is int
+          && request.resource.data.initialThreat >= 1
+          && request.resource.data.initialThreat <= 999
+          && request.resource.data.threat == request.resource.data.initialThreat
+          && request.resource.data.grade == gradeOf(request.resource.data.initialThreat)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'threat', 'initialThreat', 'grade', 'updatedAt']))
+        || (resource.data.status == 'active'
+          && request.resource.data.status == 'active'
+          && request.resource.data.revealed == resource.data.revealed + 1
+          && request.resource.data.revealed <= resource.data.clues.size()
+          && ownedCharacter(request.resource.data.parserId)
+          && get(/databases/$(database)/documents/characters/$(request.resource.data.parserId)).data.faction in ['調查員', '議會']
+          && get(/databases/$(database)/documents/characters/$(request.resource.data.parserId)).data.department == '情報監測部'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revealed', 'parserId', 'updatedAt']))
+        || (resource.data.status == 'active'
+          && request.resource.data.status == 'active'
+          && resource.data.pendingHandling == null
+          && request.resource.data.pendingHandling is map
+          && request.resource.data.pendingHandling.ownerUid == request.auth.uid
+          && request.resource.data.pendingHandling.text is string
+          && request.resource.data.pendingHandling.text.size() > 0
+          && request.resource.data.pendingHandling.text.size() <= 300
+          && ownedCharacter(request.resource.data.pendingHandling.characterId)
+          && get(/databases/$(database)/documents/characters/$(request.resource.data.pendingHandling.characterId)).data.faction in ['調查員', '議會']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingHandling', 'updatedAt']))
+        || (hasMidClearance()
+          && resource.data.status == 'active'
+          && resource.data.pendingHandling != null
+          && request.resource.data.pendingHandling == null
+          && request.resource.data.handlings is list
+          && request.resource.data.handlings.size() == resource.data.handlings.size() + 1
+          && request.resource.data.handlings[request.resource.data.handlings.size() - 1].score is int
+          && request.resource.data.handlings[request.resource.data.handlings.size() - 1].score >= 0
+          && request.resource.data.handlings[request.resource.data.handlings.size() - 1].score <= 999
+          && request.resource.data.handlings[request.resource.data.handlings.size() - 1].characterId == resource.data.pendingHandling.characterId
+          && request.resource.data.threat == handlingThreat(resource.data.threat, request.resource.data.handlings[request.resource.data.handlings.size() - 1].score, resource.data.clues.size(), resource.data.revealed)
+          && request.resource.data.status == (request.resource.data.threat == 0 ? 'resolved' : 'active')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingHandling', 'handlings', 'threat', 'status', 'updatedAt']))
+        || (hasMidClearance()
+          && request.resource.data.threat is int
+          && request.resource.data.threat >= 0
+          && request.resource.data.threat <= 999
+          && request.resource.data.grade == gradeLabel(request.resource.data.threat)
+          && (
+            (resource.data.status == 'pending'
+              && request.resource.data.status == 'pending'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['threat', 'grade', 'updatedAt']))
+            || (resource.data.status in ['active', 'resolved']
+              && request.resource.data.status == (request.resource.data.threat == 0 ? 'resolved' : 'active')
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['threat', 'grade', 'status', 'updatedAt']))
+          ))
+      );
+      allow delete: if hasMidClearance();
     }
 
     match /posts/{postId} {

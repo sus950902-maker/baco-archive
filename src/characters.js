@@ -33,8 +33,33 @@ export const DEPARTMENTS = [
   "無 / 民間",
 ]
 
+export const INVESTIGATOR_DEPARTMENTS = [
+  "情報監測部",
+  "先遣機動部",
+  "後勤支援部",
+  "研發工程部",
+  "異常收容部",
+]
+
+export function isInvestigatorFaction(faction) {
+  return faction === "調查員" || faction === "議會"
+}
+
+export function departmentOptions(faction) {
+  return isInvestigatorFaction(faction) ? INVESTIGATOR_DEPARTMENTS : DEPARTMENTS
+}
+
 export function factionHasDepartment(faction) {
   return faction !== "異常" && faction !== "民眾"
+}
+
+export function sanityStat(record) {
+  if (!isInvestigatorFaction(record?.faction)) return null
+  const cap = 3 + (record.department === "先遣機動部" ? 1 : 0)
+  const savedCap = Number.isFinite(record.sanityCap) ? record.sanityCap : cap
+  const saved = Number.isFinite(record.sanity) ? record.sanity : savedCap
+  const value = Math.min(cap, Math.max(0, saved + (cap - savedCap)))
+  return { value, cap }
 }
 
 export function isStaffRole(role) {
@@ -181,7 +206,7 @@ export async function issueBindCode(faction, councilCode = "") {
   return createCharacter({
     name: "",
     faction,
-    department: DEPARTMENTS[4],
+    department: faction === "調查員" || faction === "議會" ? INVESTIGATOR_DEPARTMENTS[0] : DEPARTMENTS[4],
     bio: "",
     fileNo,
   })
@@ -261,12 +286,13 @@ export function readAnnouncement(id, data) {
   const saved = {
     id,
     text,
+    kind: data.kind || "",
     faction: data.faction || "",
     fileNo: data.fileNo || "",
     characterName: data.characterName || "",
     createdAt: data.createdAt?.toMillis?.() || 0,
   }
-  if (saved.faction || saved.characterName) return saved
+  if (saved.kind === "incident" || saved.faction || saved.characterName) return saved
   const body = text.replace(/^創角公告\s*/, "")
   const suffix = "已錄入檔案數據庫"
   if (!body.endsWith(suffix)) return saved
@@ -320,6 +346,8 @@ export function publicCharacter(id, data) {
     bio: data.bio || "",
     createdAt: data.createdAt?.toMillis?.() || 0,
     updatedAt: data.updatedAt?.toMillis?.() || 0,
+    sanity: Number.isFinite(data.sanity) ? data.sanity : null,
+    sanityCap: Number.isFinite(data.sanityCap) ? data.sanityCap : null,
   }
 }
 
@@ -340,5 +368,7 @@ export function rosterCard(id, data) {
     portraitScale: Number.isFinite(data.portraitScale) && data.portraitScale >= 1 ? data.portraitScale : 1,
     createdAt: time(data.createdAt),
     updatedAt: time(data.updatedAt),
+    sanity: Number.isFinite(data.sanity) ? data.sanity : null,
+    sanityCap: Number.isFinite(data.sanityCap) ? data.sanityCap : null,
   }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { doc, getDoc } from "firebase/firestore"
-import { characterTitle, FACTION_COLOR, factionHasDepartment, factionLabel, publicCharacter } from "../characters"
+import { characterTitle, FACTION_COLOR, factionHasDepartment, factionLabel, publicCharacter, sanityStat } from "../characters"
 import { db } from "../firebase"
 import PortraitArt from "./PortraitArt"
 
@@ -10,6 +10,7 @@ export default function CharacterModal({ character, user, staff, onClose, onEdit
   const shown = detail?.id === character.id ? detail : character
   const canEdit = Boolean(onEdit) && Boolean(user) && (staff || shown.ownerUid === user?.uid)
   const tone = FACTION_COLOR[shown.faction] || "#e2e8f0"
+  const sanity = sanityStat(shown)
 
   useEffect(() => {
     if ("bio" in character) return undefined
@@ -54,6 +55,11 @@ export default function CharacterModal({ character, user, staff, onClose, onEdit
               {factionLabel(shown)}
               {factionHasDepartment(shown.faction) ? ` // ${shown.department || "無 / 民間"}` : ""}
             </p>
+            {sanity && (
+              <p className="mt-1 font-mono text-[11px] tracking-[0.14em] text-ash">
+                理智：{sanity.value}／{sanity.cap}
+              </p>
+            )}
             {shown.ownerName && <p className="mt-1 font-mono text-[11px] text-ash">持有者 // {shown.ownerName}</p>}
           </div>
           <PortraitArt

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { adoptBoundRecord, markRosterDirty, peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
 import { primeTouch } from "../primeTouch"
-import { bindLimit, characterTitle, claimCharacter, FACTION_COLOR, factionHasDepartment, factionLabel } from "../characters"
+import { bindLimit, characterTitle, claimCharacter, FACTION_COLOR, factionHasDepartment, factionLabel, sanityStat } from "../characters"
 import PortraitArt from "./PortraitArt"
 
 const FILTERS = ["全部", "我的檔案", "調查員", "異常", "民眾", "議會"]
@@ -162,7 +162,9 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
         </p>
       ) : (
         <ul className="roster-grid grid min-w-0 gap-x-4 gap-y-10 pt-10 pr-3 pb-3 pl-3 sm:grid-cols-2 lg:grid-cols-3">
-          {ordered.map((record, index) => (
+          {ordered.map((record, index) => {
+            const sanity = sanityStat(record)
+            return (
             <li key={`${entrance}-${record.id}`} className="roster-card" style={{ animationDelay: `${Math.min(index, 8) * 70}ms` }}>
               <div className="character-shadow">
               <button type="button" onClick={(event) => { if (primeTouch(event)) return; onOpen(record) }} className={`panel character-card character-sheet relative w-full min-w-0 max-w-full origin-center p-0 text-left transition-transform duration-200 ease-out hover:scale-[1.025] ${record.portraitUrl ? "min-h-[var(--portrait-h)] pr-[var(--portrait-w)]" : ""}`}>
@@ -185,6 +187,11 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
                     <span className={`mt-1 block truncate font-mono text-[11px] text-ash ${factionHasDepartment(record.faction) ? "" : "invisible"}`} aria-hidden={factionHasDepartment(record.faction) ? undefined : true}>
                       {factionHasDepartment(record.faction) ? record.department : "無 / 民間"}
                     </span>
+                    {sanity && (
+                      <span className="mt-1 block truncate font-mono text-[11px] text-ash">
+                        理智：{sanity.value}／{sanity.cap}
+                      </span>
+                    )}
                     <span className="mt-2 block truncate font-mono text-[10px] tracking-[0.14em] text-ash">UID：{record.uid}</span>
                   </span>
                 </span>
@@ -198,7 +205,8 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
               </button>
               </div>
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
       </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { Lock, Megaphone, Search, ShoppingCart } from "lucide-react"
+import { List, Lock, Megaphone, Search, ShoppingCart } from "lucide-react"
 import { peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
 import { characterTitle, FACTION_COLOR, factionLabel } from "../characters"
 import { matchClearance } from "../clearance"
@@ -23,9 +23,29 @@ const DOMAIN_LINKS = [
   { href: "#staff", page: "staff", label: "檔案庫" },
   { href: "#staff-admin", page: "staff-admin", label: "人員管理", staffOnly: true },
   { href: "#review", page: "review", label: "審核區", staffOnly: true },
+  { href: "#incident-control", page: "incident-control", label: "事件控制", staffOnly: true },
 ]
 
 const ACTIVE_KEY = "baco-active-character"
+const activeListeners = new Set()
+
+export function readActiveCharacterId(uid) {
+  if (!uid) return ""
+  try {
+    return localStorage.getItem(`${ACTIVE_KEY}:${uid}`) || ""
+  } catch {
+    return ""
+  }
+}
+
+export function subscribeActiveCharacter(listener) {
+  activeListeners.add(listener)
+  return () => activeListeners.delete(listener)
+}
+
+function publishActiveCharacter(id) {
+  activeListeners.forEach((listener) => listener(id))
+}
 const SWITCH_MS = 2000
 
 function SwitchNote({ note, onDone }) {
@@ -77,12 +97,7 @@ function SwitchNote({ note, onDone }) {
 }
 
 function readActiveId(uid) {
-  if (!uid) return ""
-  try {
-    return localStorage.getItem(`${ACTIVE_KEY}:${uid}`) || ""
-  } catch {
-    return ""
-  }
+  return readActiveCharacterId(uid)
 }
 
 function CharacterSwitch({ user, covered }) {
@@ -119,6 +134,7 @@ function CharacterSwitch({ user, covered }) {
     } catch {
       // 瀏覽器不允許儲存時，這次停留期間仍使用目前選擇。
     }
+    publishActiveCharacter(activeId)
   }, [user, activeId])
 
   useEffect(() => {
@@ -517,6 +533,16 @@ export default function TopBar({
           <button
             type="button"
             onClick={() => {
+              window.location.hash = "#events"
+            }}
+            className="flex flex-col items-center gap-1 border border-white/20 bg-black px-2.5 py-2 text-white hover:border-white"
+          >
+            <List className="h-5 w-5" aria-hidden="true" />
+            <span className="font-mono text-[10px] leading-none tracking-[0.14em]">事件總覽</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               window.location.hash = "#announcements"
             }}
             className="flex flex-col items-center gap-1 border border-white/20 bg-black px-2.5 py-2 text-white hover:border-white"
@@ -618,7 +644,7 @@ export default function TopBar({
                 INTERNAL DOMAIN
               </p>
               {DOMAIN_LINKS.filter((link) => (!link.staffOnly || staff) && (link.page !== "intranet" || domainAccess)).map((link) => {
-                const guarded = link.page === "staff-admin" || link.page === "review"
+                const guarded = link.page === "staff-admin" || link.page === "review" || link.page === "incident-control"
                 const armed = guarded && confirmEntry === link.page
                 return (
                 <a

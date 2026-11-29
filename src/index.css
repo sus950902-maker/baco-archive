@@ -865,6 +865,119 @@ body.page-dark .scanlines {
   }
 }
 
+@keyframes action-slide {
+  from {
+    transform: translateX(-70vw);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.action-slide {
+  animation: action-slide 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.action-choice {
+  color: #e2e8f0;
+}
+
+.action-choice:hover {
+  color: #dc2626;
+}
+
+.map-tip {
+  color: #e2e8f0;
+  background: #11131a;
+  border: 1px solid #dc2626;
+}
+
+@keyframes map-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(5);
+    opacity: 0;
+  }
+}
+
+.map-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: map-ripple 2.1s ease-out infinite;
+}
+
+@keyframes map-range-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.map-range-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: map-range-ripple 2.4s ease-out infinite;
+}
+
+.map-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.map-lock-h,
+.map-lock-v {
+  position: fixed;
+  background: #fff;
+}
+
+.map-lock-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.85);
+}
+
+.map-lock-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.85);
+}
+
+.map-lock-scope {
+  position: fixed;
+  width: 36px;
+  height: 36px;
+  margin-left: -18px;
+  margin-top: -18px;
+  border: 1px solid #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+}
+
+@keyframes map-lock-flash {
+  0% { opacity: 1; }
+  16% { opacity: 0; }
+  34% { opacity: 1; }
+  52% { opacity: 0; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.map-lock-flash {
+  animation: map-lock-flash 0.32s linear forwards;
+}
+
 .announcement-reveal {
   position: fixed;
   left: 50%;

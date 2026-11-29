@@ -1,6 +1,7 @@
 import { FACTION_COLOR } from "../characters"
 
 export default function AnnouncementLine({ item, className }) {
+  if (item.kind === "incident") return <p className={className}>{item.text}</p>
   const color = FACTION_COLOR[item.faction]
   if (!color || (!item.faction && !item.fileNo && !item.characterName)) {
     return <p className={className}>{item.text}</p>

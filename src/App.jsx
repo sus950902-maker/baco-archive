@@ -9,8 +9,11 @@ import Guidelines from "./components/Guidelines"
 import Hero from "./components/Hero"
 import AnnouncementHistory from "./components/AnnouncementHistory"
 import Intranet from "./components/Intranet"
+import DisasterBoard from "./components/DisasterBoard"
 import PersonnelRoster from "./components/PersonnelRoster"
 import ReviewDesk from "./components/ReviewDesk"
+import IncidentControl from "./components/IncidentControl"
+import EventOverview from "./components/EventOverview"
 import RosterAdmin from "./components/RosterAdmin"
 import IdentityCard from "./components/IdentityCard"
 import NoticeStack from "./components/NoticeStack"
@@ -28,13 +31,16 @@ import { useScrollReveal } from "./scrollReveal"
 const PAGES = {
   "#intranet": "intranet",
   "#announcements": "announcements",
+  "#events": "events",
   "#staff": "staff",
   "#staff-admin": "staff-admin",
   "#review": "review",
+  "#incident-control": "incident-control",
+  "#disaster": "disaster",
   "#card": "card",
 }
 
-const INTERNAL_PAGES = new Set(["intranet", "announcements", "staff", "staff-admin", "review", "card"])
+const INTERNAL_PAGES = new Set(["intranet", "announcements", "events", "staff", "staff-admin", "review", "incident-control", "disaster", "card"])
 
 function clearanceLabel(role) {
   if (role === "admin") return "COUNCIL"
@@ -43,6 +49,7 @@ function clearanceLabel(role) {
 }
 
 function readPage() {
+  if (window.location.hash.startsWith("#event/")) return "events"
   return PAGES[window.location.hash] || "archive"
 }
 
@@ -64,7 +71,7 @@ export default function App() {
   const role = isStaffRole(profile?.role) ? profile.role : profile?.role === "low" ? "low" : roleFromClearance(clearance)
   const staff = isStaffRole(role)
   const domainAccess = role === "low" || staff
-  const intranetHidden = authReady && (page === "intranet" || page === "announcements") && !domainAccess
+  const intranetHidden = authReady && (page === "intranet" || page === "announcements" || page === "events") && !domainAccess
 
   const finishBoot = useCallback(() => setBooted(true), [])
   useScrollReveal(booted)
@@ -81,7 +88,7 @@ export default function App() {
 
   useEffect(() => {
     const hidden = (authReady && !user && INTERNAL_PAGES.has(page)) || intranetHidden
-    document.body.classList.toggle("page-dark", !hidden && (page === "intranet" || page === "announcements"))
+    document.body.classList.toggle("page-dark", !hidden && (page === "intranet" || page === "announcements" || page === "events"))
     document.body.classList.toggle("page-roster", !hidden && page === "staff")
     return () => {
       document.body.classList.remove("page-dark")
@@ -316,7 +323,7 @@ export default function App() {
     <div className="relative flex min-h-screen flex-col">
       <div className="scanlines" />
       <div className="scanbar" />
-      {view === "announcements" && <div className="vignette" />}
+      {(view === "announcements" || view === "events") && <div className="vignette" />}
       {(view === "archive" || view === "staff" || view === "intranet") && <div className="vignette vignette-paper" />}
 
       {!booted && <BootSequenceModal mode="boot" onDone={finishBoot} />}
@@ -348,9 +355,11 @@ export default function App() {
       <div className="relative z-10 flex flex-1 flex-col" data-reveal-root="">
         <main className="flex flex-1 flex-col">
           {view === "intranet" ? (
-            <Intranet />
+            <Intranet user={user} />
           ) : view === "announcements" ? (
             <AnnouncementHistory staff={staff} onNotice={pushNotice} />
+          ) : view === "events" ? (
+            <EventOverview />
           ) : view === "staff" ? (
             <PersonnelRoster
               key={staffEntry.token}
@@ -364,7 +373,11 @@ export default function App() {
           ) : view === "staff-admin" ? (
             <RosterAdmin staff={staff} role={role} ready={authReady} onNotice={pushNotice} />
           ) : view === "review" ? (
-            <ReviewDesk staff={staff} ready={authReady} />
+            <ReviewDesk staff={staff} ready={authReady} onNotice={pushNotice} />
+          ) : view === "incident-control" ? (
+            <IncidentControl staff={staff} ready={authReady} onNotice={pushNotice} />
+          ) : view === "disaster" ? (
+            <DisasterBoard user={user} onNotice={pushNotice} />
           ) : view === "card" && editingCharacter ? (
             <CharacterEditor
               key={editingCharacter.id}

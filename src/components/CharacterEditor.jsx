@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore"
 import { reserveCharacterWrite } from "../accountWrite"
 import { markRosterDirty } from "../boundRoster"
-import { assignFileNumbers, DEPARTMENTS, FACTION_COLOR, factionHasDepartment, factionLabel, publishCharacterAnnouncement } from "../characters"
+import { assignFileNumbers, departmentOptions, FACTION_COLOR, factionHasDepartment, factionLabel, publishCharacterAnnouncement, sanityStat } from "../characters"
 import { db } from "../firebase"
 import { subscribeSiteControls, taipeiDay } from "../siteControls"
 import { deleteStoredImage, publicIdFromUrl, uploadImage } from "../media"
@@ -15,7 +15,12 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
   const [name, setName] = useState(character.name === "未命名" ? "" : character.name)
   const faction = character.faction
   const hasDepartment = factionHasDepartment(faction)
-  const [department, setDepartment] = useState(character.department || DEPARTMENTS[4])
+  const departmentChoices = departmentOptions(faction)
+  const [department, setDepartment] = useState(() => {
+    const options = departmentOptions(character.faction)
+    if (options.includes(character.department)) return character.department
+    return character.faction === "調查員" || character.faction === "議會" ? options[0] : options[options.length - 1]
+  })
   const [bio, setBio] = useState(character.bio || "")
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
@@ -35,6 +40,7 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
   const bioSeeded = useRef(!slim)
   const quotaOn = editQuota && !staff
   const quotaBlocked = quotaOn && editCount >= 5 && editDay === taipeiDay()
+  const sanity = sanityStat({ faction, department })
 
   useEffect(() => subscribeSiteControls((controls) => setEditQuota(controls.editQuota)), [])
 
@@ -174,7 +180,7 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
           <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
             所屬部門
             <select value={department} disabled={busy} onChange={(event) => setDepartment(event.target.value)} className={fieldClass}>
-              {DEPARTMENTS.map((item) => (
+              {departmentChoices.map((item) => (
                 <option key={item}>{item}</option>
               ))}
             </select>
@@ -209,6 +215,11 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
             <span className={`mt-1 block truncate font-mono text-[11px] text-ash ${hasDepartment ? "" : "invisible"}`} aria-hidden={hasDepartment ? undefined : true}>
               {hasDepartment ? department : "無 / 民間"}
             </span>
+            {sanity && (
+              <span className="mt-1 block truncate font-mono text-[11px] text-ash">
+                理智：{sanity.value}／{sanity.cap}
+              </span>
+            )}
             <span className="mt-2 block truncate font-mono text-[10px] tracking-[0.14em] text-ash">UID：{character.uid}</span>
           </span>
         </PortraitField>

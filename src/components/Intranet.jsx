@@ -4,6 +4,9 @@ import { readAnnouncement } from "../characters"
 import { db } from "../firebase"
 import AnnouncementLine from "./AnnouncementLine"
 import WorldMap from "./WorldMap"
+import { peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
+import { isInvestigatorFaction } from "../characters"
+import { readActiveCharacterId, subscribeActiveCharacter } from "./TopBar"
 
 const POP_MS = 3000
 
@@ -48,11 +51,69 @@ export function AnnouncementTicker() {
   return popup ? <AnnouncementPop key={popup.id} item={popup} onDone={dismissPopup} /> : null
 }
 
-export default function Intranet() {
+const ACTIONS = ["異常災害", "異常衝突&聯合", "突破收容", "返回"]
+const actionButtonClass =
+  "action-choice shrink-0 border border-line bg-panel px-2 py-1.5 font-mono text-[10px] tracking-wide whitespace-nowrap transition-colors hover:border-alert focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-alert sm:px-3 sm:py-2 sm:text-xs"
+
+export default function Intranet({ user }) {
+  const [records, setRecords] = useState(() => peekBoundRoster().records)
+  const [activeId, setActiveId] = useState(() => readActiveCharacterId(user?.uid))
+  const [acting, setActing] = useState(false)
+
+  useEffect(() => subscribeBoundRoster((snapshot) => setRecords(snapshot.records)), [])
+  useEffect(() => subscribeActiveCharacter(setActiveId), [])
+  useEffect(() => {
+    setActiveId(readActiveCharacterId(user?.uid))
+  }, [user?.uid])
+
+  const owned = records.filter((record) => user && record.ownerUid === user.uid)
+  const active = owned.find((record) => record.id === activeId) || owned[0] || null
+  const showAction = active?.faction === "異常"
+  const showHandling = isInvestigatorFaction(active?.faction)
+
+  useEffect(() => {
+    if (!showAction) setActing(false)
+  }, [showAction])
+
   return (
-    <section className="relative mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
+    <section className="relative flex w-full flex-1 flex-col">
       <AnnouncementTicker />
-      <WorldMap />
+      <WorldMap live clear fullscreen />
+      {showHandling && (
+        <div data-map-controls="" className={`relative z-10 ${showAction ? "" : "mt-auto"} flex justify-center px-4 pt-8 pb-8`}>
+          <button type="button" className={actionButtonClass} onClick={() => { window.location.hash = "#disaster" }}>
+            [ 異常處理 ]
+          </button>
+        </div>
+      )}
+      {showAction && (
+        <div data-map-controls="" className="relative z-10 mt-auto overflow-x-clip px-4 pt-8 pb-8">
+          {acting ? (
+            <div className="flex flex-wrap justify-center gap-2">
+              {ACTIONS.map((label, index) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={`action-slide ${actionButtonClass}`}
+                  style={{ animationDelay: `${index * 80}ms` }}
+                  onClick={() => {
+                    if (label === "返回") setActing(false)
+                    else if (label === "異常災害") window.location.hash = "#disaster"
+                  }}
+                >
+                  {`[ ${label} ]`}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <button type="button" className={actionButtonClass} onClick={() => setActing(true)}>
+                [ 開始行動 ]
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
