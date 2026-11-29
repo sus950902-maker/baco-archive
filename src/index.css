@@ -978,6 +978,40 @@ body.page-dark .scanlines {
   animation: map-lock-flash 0.32s linear forwards;
 }
 
+.cast-rail {
+  scrollbar-width: none;
+}
+
+.cast-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.map-dossier {
+  animation: map-dossier-open 0.45s ease;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+
+.map-dossier::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.map-dossier::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.map-dossier::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border: 0;
+  border-radius: 999px;
+}
+
+@keyframes map-dossier-open {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
 .announcement-reveal {
   position: fixed;
   left: 50%;

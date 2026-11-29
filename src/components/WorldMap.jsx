@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
-import { collection, onSnapshot, query, where } from "firebase/firestore"
+import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore"
 import { threatFill, threatRadius } from "../anomaly"
 import { readMedia } from "../cloudMedia"
 import { db } from "../firebase"
 import { driveId } from "../portrait"
 import GradeMark from "./GradeMark"
+import IncidentCover from "./IncidentCover"
 import { MAP_FRAME, WORLD_LAND } from "./worldLand"
 
 const MAX_ZOOM = 12
@@ -131,9 +132,257 @@ function readMark(id, data) {
     y,
     threat,
     title: data.title || "未命名事件",
+    text: data.text || "",
     grade: data.grade || "",
+    authorName: data.authorName || "",
+    authorCharacterId: data.authorCharacterId || "",
+    victims: Array.isArray(data.victims) ? data.victims : [],
+    handlings: Array.isArray(data.handlings) ? data.handlings : [],
+    pendingHandling: data.pendingHandling || null,
+    parserId: data.parserId || "",
+    clues: Array.isArray(data.clues) ? data.clues : [],
+    revealed: Number(data.revealed) || 0,
+    media: readMedia(data),
     preview: previewSrc(data),
   }
+}
+
+const GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4, SS: 5, "Ω": 6, "塗黑": 6 }
+
+function gradeLetter(grade) {
+  if (!grade) return "—"
+  return grade === "塗黑" ? "Ω" : grade
+}
+
+function gradeTone(grade) {
+  const t = (GRADE_RANK[grade] ?? 0) / 6
+  const rest = Math.round(255 - t * 239)
+  return `rgb(255, ${rest}, ${rest})`
+}
+
+function castGroups(mark) {
+  const handlers = []
+  const seenHandlers = new Set()
+  for (const item of mark.handlings) {
+    if (!item?.characterId || seenHandlers.has(item.characterId)) continue
+    seenHandlers.add(item.characterId)
+    handlers.push({ id: item.characterId, name: item.name || "" })
+  }
+  if (mark.pendingHandling?.characterId && !seenHandlers.has(mark.pendingHandling.characterId)) {
+    handlers.push({ id: mark.pendingHandling.characterId, name: mark.pendingHandling.name || "" })
+  }
+  const victims = []
+  const seenVictims = new Set()
+  for (const item of mark.victims) {
+    if (!item?.id || seenVictims.has(item.id)) continue
+    seenVictims.add(item.id)
+    victims.push({ id: item.id, name: item.name || "" })
+  }
+  return [
+    { label: "災害源", people: mark.authorCharacterId ? [{ id: mark.authorCharacterId, name: mark.authorName || "" }] : [] },
+    { label: "處理者", people: handlers },
+    { label: "幫助者", people: mark.parserId ? [{ id: mark.parserId, name: "" }] : [] },
+    { label: "受害者", people: victims },
+  ].filter((group) => group.people.length > 0)
+}
+
+function EventCast({ mark, at }) {
+  const groups = castGroups(mark)
+  const castKey = groups.map((group) => group.people.map((person) => person.id).join(",")).join("|")
+  const [faces, setFaces] = useState({})
+  const [shift, setShift] = useState(0)
+  const [settling, setSettling] = useState(false)
+  const scroller = useRef(null)
+  const rowRef = useRef(null)
+  const drag = useRef(null)
+
+  useEffect(() => {
+    setShift(0)
+  }, [castKey])
+
+  useEffect(() => {
+    const ids = [...new Set(castKey.split(/[|,]/).filter(Boolean))]
+    let cancel = false
+    Promise.all(ids.map(async (id) => {
+      try {
+        const snap = await getDoc(doc(db, "characters", id))
+        if (!snap.exists()) return [id, null]
+        const data = snap.data()
+        return [id, { name: data.name || "", avatarUrl: data.avatarUrl || "" }]
+      } catch {
+        return [id, null]
+      }
+    })).then((entries) => {
+      if (!cancel) setFaces(Object.fromEntries(entries))
+    })
+    return () => {
+      cancel = true
+    }
+  }, [castKey])
+
+  if (groups.length === 0) return null
+
+  function slideLimit() {
+    const frame = scroller.current
+    const row = rowRef.current
+    if (!frame || !row) return 0
+    return Math.abs(frame.clientWidth - row.offsetWidth) / 2
+  }
+
+  function fitsInside() {
+    const frame = scroller.current
+    const row = rowRef.current
+    return Boolean(frame && row && row.offsetWidth < frame.clientWidth - 1)
+  }
+
+  function moveTo(next) {
+    const span = slideLimit()
+    setShift(Math.min(span, Math.max(-span, next)))
+  }
+
+  function onPointerDown(event) {
+    if (event.button !== 0) return
+    const node = scroller.current
+    if (!node) return
+    setSettling(false)
+    drag.current = { id: event.pointerId, x: event.clientX, shift }
+    node.setPointerCapture(event.pointerId)
+  }
+
+  function onPointerMove(event) {
+    const state = drag.current
+    if (!state || state.id !== event.pointerId) return
+    moveTo(state.shift + event.clientX - state.x)
+  }
+
+  function onPointerUp(event) {
+    if (drag.current?.id !== event.pointerId) return
+    drag.current = null
+    if (fitsInside()) {
+      setSettling(true)
+      setShift(0)
+    }
+  }
+
+  return (
+    <div
+      ref={scroller}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onWheel={(event) => {
+        event.stopPropagation()
+        moveTo(shift - (event.deltaY || event.deltaX))
+      }}
+      className="cast-rail pointer-events-auto absolute z-20 cursor-grab touch-pan-x overflow-hidden py-6 overscroll-contain active:cursor-grabbing"
+      style={{ left: at.x, top: at.y, width: "min(28rem, 42vw)", transform: "translate(-50%, 2.5rem)" }}
+    >
+      <div
+        ref={rowRef}
+        className="flex w-max items-end"
+        style={{ marginLeft: "50%", transform: `translateX(calc(-50% + ${shift}px))`, transition: settling ? "transform 0.42s cubic-bezier(0.2, 1.35, 0.4, 1)" : "none", filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.95)) drop-shadow(0 14px 24px rgba(0,0,0,0.95))" }}
+      >
+        {groups.map((group, index) => (
+          <div key={group.label} className={`flex items-end gap-1.5 ${index > 0 ? "ml-5" : ""}`}>
+            {group.people.map((person, personIndex) => (
+              <div key={person.id} className="flex flex-col items-center">
+                {personIndex === 0 && <span className="mb-1 font-mono text-[10px] tracking-[0.14em] whitespace-nowrap text-white/80">{group.label}</span>}
+                <CastFace person={person} face={faces[person.id]} />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function CastFace({ person, face }) {
+  const [failed, setFailed] = useState(false)
+  const name = face?.name || person.name || "未命名"
+  const src = face?.avatarUrl || ""
+  return (
+    <span title={name} className="block aspect-[7/9] h-16 shrink-0 overflow-hidden bg-white/10" style={{ clipPath: "polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)" }}>
+      {src && !failed ? (
+        <img src={src} alt={name} draggable={false} referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center font-mono text-xs text-white">{name.slice(0, 1)}</span>
+      )}
+    </span>
+  )
+}
+
+function FocusDossier({ mark }) {
+  const scroller = useRef(null)
+  const drag = useRef(null)
+
+  function onPointerDown(event) {
+    if (event.button !== 0) return
+    if (event.target.closest("button, a, video, iframe, input, textarea")) return
+    const node = scroller.current
+    if (!node) return
+    drag.current = { id: event.pointerId, y: event.clientY, top: node.scrollTop }
+    node.setPointerCapture(event.pointerId)
+  }
+
+  function onPointerMove(event) {
+    const state = drag.current
+    const node = scroller.current
+    if (!state || state.id !== event.pointerId || !node) return
+    node.scrollTop = state.top - (event.clientY - state.y)
+  }
+
+  function onPointerUp(event) {
+    if (drag.current?.id === event.pointerId) drag.current = null
+  }
+
+  return (
+    <aside
+      ref={scroller}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onWheel={(event) => event.stopPropagation()}
+      className="map-dossier pointer-events-auto fixed z-20 flex w-[min(38rem,calc(100vw-1.5rem))] cursor-grab touch-pan-y flex-col overflow-y-auto overscroll-contain border border-white/25 bg-[#111318]/45 p-3 text-white backdrop-blur-xl active:cursor-grabbing sm:w-[min(42rem,60vw)] sm:p-4"
+      style={{ top: "calc(var(--header-h, 6.5rem) + 0.75rem)", bottom: "5.5rem", right: "18%" }}
+    >
+      {mark.media?.items?.length > 0 && <IncidentCover media={mark.media} fit frameClass="mx-auto h-[28rem] w-[38rem] max-w-full shrink-0" />}
+      <div className="mt-4 flex items-start gap-6">
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">名稱</p>
+          <h2 className="mt-2 text-lg font-medium text-white">{mark.title}</h2>
+          <p className="mt-3 font-mono text-[11px] tracking-[0.16em] text-white/70">分數　{mark.threat}</p>
+          {mark.authorName && <p className="mt-2 font-mono text-[11px] tracking-wide text-white/70">{mark.authorName}</p>}
+          <p className="mt-5 font-mono text-[11px] tracking-[0.16em] text-white/70">事件介紹</p>
+          <p className="mt-2 text-sm leading-7 whitespace-pre-wrap">{mark.text}</p>
+          {mark.clues.length > 0 && (
+            <div className="mt-5">
+              <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">隱藏信息</p>
+              <ul className="mt-3 grid gap-2">
+                {mark.clues.map((clue, index) => (
+                  <li key={index}>
+                    {index < mark.revealed ? (
+                      <p className="text-sm leading-7 whitespace-pre-wrap">{clue}</p>
+                    ) : (
+                      <span className="block h-4 bg-black" aria-label="未解析" />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+        <div className="shrink-0 text-right">
+          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">級別</p>
+          <p className="mt-2 text-7xl leading-none font-black tracking-tight whitespace-nowrap" style={{ color: gradeTone(mark.grade) }}>
+            {gradeLetter(mark.grade)}
+          </p>
+        </div>
+      </div>
+    </aside>
+  )
 }
 
 function visibleRect(svg) {
@@ -172,7 +421,9 @@ function screenHome(width, height, svg) {
   return { x: -px * unit, y: -py * unit, w: unit * screenW, h: unit * screenH }
 }
 
-export default function WorldMap({ selecting = false, point = null, onPick, live = false, tips = true, light = false, clear = false, fullscreen = false, className = "mt-10 block h-auto w-full sm:mt-14" }) {
+export default function WorldMap({ selecting = false, point = null, onPick, onLock, live = false, tips = true, light = false, clear = false, fullscreen = false, className = "mt-10 block h-auto w-full sm:mt-14" }) {
+  const onLockRef = useRef(onLock)
+  onLockRef.current = onLock
   const { width, height } = MAP_FRAME
   const opening = fullscreen ? screenHome(width, height) : { x: 0, y: 0, w: width, h: height }
   const svgRef = useRef(null)
@@ -214,6 +465,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     function fit() {
       const next = screenHome(width, height, svgRef.current)
       homeRef.current = next
+      if (aimingRef.current) return
       commitView(focusFrameRef.current() || next)
     }
     fit()
@@ -236,6 +488,10 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
       const box = svg.getBoundingClientRect()
       if (!box.width || !box.height || aimingRef.current) return
       cancelAnimationFrame(flyRef.current)
+      focusRef.current = null
+      setFocusId("")
+      setDossierId("")
+      onLockRef.current?.(false)
       const px = (event.clientX - box.left) / box.width
       const py = (event.clientY - box.top) / box.height
       const factor = event.deltaY < 0 ? 1 / 1.18 : 1.18
@@ -245,6 +501,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
       if (nextW >= home.w) {
         focusRef.current = null
         setFocusId("")
+        setDossierId("")
         commitView(home)
         return
       }
@@ -271,12 +528,20 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     const home = homeRef.current
     const box = svgRef.current?.getBoundingClientRect()
     if (!box?.width || !box.height) return
+    if (Math.abs(factor - 1) > 0.02) {
+      focusRef.current = null
+      setFocusId("")
+      setDossierId("")
+      onLockRef.current?.(false)
+    }
     let nextW = base.w * factor
     let nextH = base.h * factor
     const minW = home.w / MAX_ZOOM
     if (nextW >= home.w) {
       focusRef.current = null
       setFocusId("")
+      setDossierId("")
+      onLockRef.current?.(false)
       commitView(home)
       return
     }
@@ -416,6 +681,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
   const [callout, setCallout] = useState(null)
   const [aim, setAim] = useState(null)
   const [focusId, setFocusId] = useState("")
+  const [dossierId, setDossierId] = useState("")
   const [overMark, setOverMark] = useState(false)
   const cursor = dragging ? " cursor-grabbing" : selecting ? " cursor-crosshair" : overMark ? " cursor-pointer" : " cursor-grab"
 
@@ -457,9 +723,11 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     const box = svgRef.current?.getBoundingClientRect()
     const current = viewRef.current
     if (!box?.width || !box.height) return { x: 0, y: 0 }
+    const radius = mark.threat <= 40 ? 0.9 : threatRadius(mark.threat)
     return {
       x: box.left + ((mark.x - current.x) / current.w) * box.width,
       y: box.top + ((mark.y - current.y) / current.h) * box.height,
+      radius: (radius / current.w) * box.width,
     }
   }
 
@@ -478,7 +746,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     return clampView(mark.x - fx * w, mark.y - fy * h, w, h)
   }
 
-  function flyTo(target) {
+  function flyTo(target, onDone) {
     const from = viewRef.current
     const start = performance.now()
     const duration = 900
@@ -492,6 +760,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
         h: from.h + (target.h - from.h) * e,
       })
       if (t < 1) flyRef.current = requestAnimationFrame(step)
+      else onDone?.()
     }
     cancelAnimationFrame(flyRef.current)
     flyRef.current = requestAnimationFrame(step)
@@ -502,7 +771,9 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     stopMotion()
     const token = motionRef.current
     aimingRef.current = true
+    onLockRef.current?.(true)
     setHover(null)
+    setDossierId("")
     setAim({ x: -72, y: -72, live: false, flash: false })
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -520,7 +791,10 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
       setAim(null)
       focusRef.current = mark
       setFocusId(mark.id)
-      flyTo(focusFrame(mark))
+      flyTo(focusFrame(mark), () => {
+        if (motionRef.current !== token) return
+        setDossierId(mark.id)
+      })
     }, 620)
   }
 
@@ -596,6 +870,16 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
       if (spanX > 24) offset = Math.min(offset, spanX - 16)
       const end = { x: endX, y: endY }
       const elbow = { x: markerX + place.dx * offset, y: endY }
+      const dyAbs = Math.abs(dy)
+      const chord = dyAbs >= radiusPx ? 0 : Math.sqrt(radiusPx * radiusPx - dyAbs * dyAbs)
+      const clearX = markerX + place.dx * (chord + 14)
+      if (place.dx > 0) {
+        elbow.x = Math.max(elbow.x, clearX)
+        if (endX - 12 > clearX) elbow.x = Math.min(elbow.x, endX - 12)
+      } else {
+        elbow.x = Math.min(elbow.x, clearX)
+        if (endX + 12 < clearX) elbow.x = Math.max(elbow.x, endX + 12)
+      }
       const span = Math.hypot(elbow.x - markerX, elbow.y - markerY) || 1
       const start = {
         x: markerX + ((elbow.x - markerX) / span) * radiusPx,
@@ -707,6 +991,12 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
             }}
           />
         </div>
+      )}
+      {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
+        <>
+          <EventCast mark={marks.find((mark) => mark.id === dossierId)} at={screenOf(marks.find((mark) => mark.id === dossierId))} />
+          <FocusDossier mark={marks.find((mark) => mark.id === dossierId)} />
+        </>
       )}
     </div>
   )

@@ -59,6 +59,7 @@ export default function Intranet({ user }) {
   const [records, setRecords] = useState(() => peekBoundRoster().records)
   const [activeId, setActiveId] = useState(() => readActiveCharacterId(user?.uid))
   const [acting, setActing] = useState(false)
+  const [mapLocked, setMapLocked] = useState(false)
 
   useEffect(() => subscribeBoundRoster((snapshot) => setRecords(snapshot.records)), [])
   useEffect(() => subscribeActiveCharacter(setActiveId), [])
@@ -78,15 +79,15 @@ export default function Intranet({ user }) {
   return (
     <section className="relative flex w-full flex-1 flex-col">
       <AnnouncementTicker />
-      <WorldMap live clear fullscreen />
-      {showHandling && (
+      <WorldMap live clear fullscreen onLock={setMapLocked} />
+      {showHandling && !mapLocked && (
         <div data-map-controls="" className={`relative z-10 ${showAction ? "" : "mt-auto"} flex justify-center px-4 pt-8 pb-8`}>
           <button type="button" className={actionButtonClass} onClick={() => { window.location.hash = "#disaster" }}>
             [ 異常處理 ]
           </button>
         </div>
       )}
-      {showAction && (
+      {showAction && !mapLocked && (
         <div data-map-controls="" className="relative z-10 mt-auto overflow-x-clip px-4 pt-8 pb-8">
           {acting ? (
             <div className="flex flex-wrap justify-center gap-2">
