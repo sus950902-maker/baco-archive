@@ -179,6 +179,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
   const homeRef = useRef(opening)
   const viewRef = useRef(opening)
   const dragRef = useRef(null)
+  const pointersRef = useRef(new Map())
+  const pinchRef = useRef(null)
   const [view, setView] = useState(opening)
   const [dragging, setDragging] = useState(false)
   const [marks, setMarks] = useState([])
@@ -255,13 +257,60 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
       commitView(clampView(worldX - px * nextW, worldY - py * nextH, nextW, nextH))
     }
     svg.addEventListener("wheel", onWheel, { passive: false })
-    return () => svg.removeEventListener("wheel", onWheel)
+    function blockTouch(event) {
+      if (event.touches.length >= 2) event.preventDefault()
+    }
+    svg.addEventListener("touchmove", blockTouch, { passive: false })
+    return () => {
+      svg.removeEventListener("wheel", onWheel)
+      svg.removeEventListener("touchmove", blockTouch)
+    }
   }, [width, height])
+
+  function zoomAt(base, factor, clientX, clientY) {
+    const home = homeRef.current
+    const box = svgRef.current?.getBoundingClientRect()
+    if (!box?.width || !box.height) return
+    let nextW = base.w * factor
+    let nextH = base.h * factor
+    const minW = home.w / MAX_ZOOM
+    if (nextW >= home.w) {
+      focusRef.current = null
+      setFocusId("")
+      commitView(home)
+      return
+    }
+    if (nextW < minW) {
+      nextW = minW
+      nextH = home.h / MAX_ZOOM
+    }
+    const px = (clientX - box.left) / box.width
+    const py = (clientY - box.top) / box.height
+    const worldX = base.x + ((pinchRef.current?.originX ?? px) * base.w)
+    const worldY = base.y + ((pinchRef.current?.originY ?? py) * base.h)
+    commitView(clampView(worldX - px * nextW, worldY - py * nextH, nextW, nextH))
+  }
 
   function onPointerDown(event) {
     if (aimingRef.current || event.button !== 0) return
     cancelAnimationFrame(flyRef.current)
     svgRef.current?.setPointerCapture(event.pointerId)
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (pointersRef.current.size >= 2) {
+      const [a, b] = [...pointersRef.current.values()]
+      const box = svgRef.current?.getBoundingClientRect()
+      const midX = (a.x + b.x) / 2
+      const midY = (a.y + b.y) / 2
+      pinchRef.current = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+        view: { ...viewRef.current },
+        originX: box?.width ? (midX - box.left) / box.width : 0.5,
+        originY: box?.height ? (midY - box.top) / box.height : 0.5,
+      }
+      dragRef.current = null
+      setDragging(false)
+      return
+    }
     dragRef.current = {
       id: event.pointerId,
       x: event.clientX,
@@ -274,6 +323,17 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
 
   function onPointerMove(event) {
     if (aimingRef.current) return
+    if (pointersRef.current.has(event.pointerId)) {
+      pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    }
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      const [a, b] = [...pointersRef.current.values()]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
+      const midX = (a.x + b.x) / 2
+      const midY = (a.y + b.y) / 2
+      zoomAt(pinchRef.current.view, pinchRef.current.dist / dist, midX, midY)
+      return
+    }
     const drag = dragRef.current
     if (!drag || drag.id !== event.pointerId) {
       if (fullscreen && !selecting) {
@@ -300,11 +360,30 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
     ))
   }
 
-  function onPointerUp(event) {
+  function endPointer(event) {
+    pointersRef.current.delete(event.pointerId)
+    if (pinchRef.current) {
+      if (pointersRef.current.size >= 2) return
+      pinchRef.current = null
+      dragRef.current = null
+      setDragging(false)
+      const leftover = [...pointersRef.current.entries()][0]
+      if (leftover) {
+        dragRef.current = {
+          id: leftover[0],
+          x: leftover[1].x,
+          y: leftover[1].y,
+          viewX: viewRef.current.x,
+          viewY: viewRef.current.y,
+          moved: true,
+        }
+      }
+      return
+    }
     const drag = dragRef.current
     dragRef.current = null
     setDragging(false)
-    if (aimingRef.current || !drag || drag.moved) return
+    if (aimingRef.current || !drag || drag.moved || event.type === "pointercancel") return
     if (fullscreen && !selecting) {
       const mark = markAt(event)
       if (mark) {
@@ -539,7 +618,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, live
         aria-label="世界地圖"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
         className={fullscreen ? `block h-full w-full${cursor}` : `${className}${cursor}`}
         style={{ touchAction: "none" }}
       >
