@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore"
 import { threatFill, threatRadius } from "../anomaly"
+import { FACTION_COLOR } from "../characters"
 import { readMedia } from "../cloudMedia"
 import { db } from "../firebase"
 import { driveId } from "../portrait"
@@ -186,12 +187,29 @@ function castGroups(mark) {
   ].filter((group) => group.people.length > 0)
 }
 
+function ThreatReadout({ mark, at }) {
+  const reach = Math.max(at.radius, 36)
+  return (
+    <div className="pointer-events-none absolute z-20" style={{ left: at.x, top: at.y }}>
+      <span className="absolute top-0 h-px bg-[#dc2626]" style={{ width: reach, transform: "translateY(-50%)" }} />
+      <span
+        className="absolute text-5xl leading-none font-bold tracking-tight text-[#dc2626]"
+        style={{ left: reach + 10, top: 0, transform: "translateY(-50%)", fontFamily: "var(--font-display)", WebkitTextStroke: "1.5px #dc2626", paintOrder: "stroke fill", textShadow: "0 2px 10px rgba(0,0,0,0.85)" }}
+      >
+        {mark.threat}
+      </span>
+    </div>
+  )
+}
+
 function EventCast({ mark, at }) {
   const groups = castGroups(mark)
   const castKey = groups.map((group) => group.people.map((person) => person.id).join(",")).join("|")
   const [faces, setFaces] = useState({})
   const [shift, setShift] = useState(0)
   const [settling, setSettling] = useState(false)
+  const [caption, setCaption] = useState(null)
+  const shellRef = useRef(null)
   const scroller = useRef(null)
   const rowRef = useRef(null)
   const drag = useRef(null)
@@ -208,7 +226,7 @@ function EventCast({ mark, at }) {
         const snap = await getDoc(doc(db, "characters", id))
         if (!snap.exists()) return [id, null]
         const data = snap.data()
-        return [id, { name: data.name || "", avatarUrl: data.avatarUrl || "" }]
+        return [id, { name: data.name || "", avatarUrl: data.avatarUrl || "", faction: data.faction || "", fileNo: data.fileNo || "" }]
       } catch {
         return [id, null]
       }
@@ -245,6 +263,7 @@ function EventCast({ mark, at }) {
     const node = scroller.current
     if (!node) return
     setSettling(false)
+    setCaption(null)
     drag.current = { id: event.pointerId, x: event.clientX, shift }
     node.setPointerCapture(event.pointerId)
   }
@@ -264,51 +283,91 @@ function EventCast({ mark, at }) {
     }
   }
 
+  function showCaption(node, text) {
+    const shell = shellRef.current
+    if (!node || !shell) {
+      setCaption(null)
+      return
+    }
+    const frame = shell.getBoundingClientRect()
+    const box = node.getBoundingClientRect()
+    setCaption({ text, x: box.left + box.width / 2 - frame.left, y: box.top - frame.top })
+  }
+
   return (
     <div
-      ref={scroller}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onWheel={(event) => {
-        event.stopPropagation()
-        moveTo(shift - (event.deltaY || event.deltaX))
-      }}
-      className="cast-rail pointer-events-auto absolute z-20 cursor-grab touch-pan-x overflow-hidden py-6 overscroll-contain active:cursor-grabbing"
+      ref={shellRef}
+      className="pointer-events-none absolute z-20"
       style={{ left: at.x, top: at.y, width: "min(28rem, 42vw)", transform: "translate(-50%, 2.5rem)" }}
     >
       <div
-        ref={rowRef}
-        className="flex w-max items-end"
-        style={{ marginLeft: "50%", transform: `translateX(calc(-50% + ${shift}px))`, transition: settling ? "transform 0.42s cubic-bezier(0.2, 1.35, 0.4, 1)" : "none", filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.95)) drop-shadow(0 14px 24px rgba(0,0,0,0.95))" }}
+        ref={scroller}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onWheel={(event) => {
+          event.stopPropagation()
+          moveTo(shift - (event.deltaY || event.deltaX))
+        }}
+        className="cast-rail pointer-events-auto cursor-grab touch-pan-x overflow-hidden py-6 overscroll-contain active:cursor-grabbing"
       >
-        {groups.map((group, index) => (
-          <div key={group.label} className={`flex items-end gap-1.5 ${index > 0 ? "ml-5" : ""}`}>
-            {group.people.map((person, personIndex) => (
-              <div key={person.id} className="flex flex-col items-center">
-                {personIndex === 0 && <span className="mb-1 font-mono text-[10px] tracking-[0.14em] whitespace-nowrap text-white/80">{group.label}</span>}
-                <CastFace person={person} face={faces[person.id]} />
-              </div>
-            ))}
-          </div>
-        ))}
+        <div
+          ref={rowRef}
+          className="flex w-max items-end"
+          style={{ marginLeft: "50%", transform: `translateX(calc(-50% + ${shift}px))`, transition: settling ? "transform 0.42s cubic-bezier(0.2, 1.35, 0.4, 1)" : "none", filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.95)) drop-shadow(0 14px 24px rgba(0,0,0,0.95))" }}
+        >
+          {groups.map((group, index) => (
+            <div key={group.label} className={`flex items-end gap-1.5 ${index > 0 ? "ml-5" : ""}`}>
+              {group.people.map((person, personIndex) => (
+                <div key={person.id} className="flex flex-col items-center">
+                  {personIndex === 0 && <span className="mb-1 font-mono text-[10px] tracking-[0.14em] whitespace-nowrap text-white/80">{group.label}</span>}
+                  <CastFace person={person} face={faces[person.id]} onHover={showCaption} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
+      {caption && (
+        <p
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-full bg-black/80 px-2 py-1 font-mono text-[11px] tracking-wide whitespace-nowrap text-white"
+          style={{ left: caption.x, top: caption.y - 6 }}
+        >
+          {caption.text}
+        </p>
+      )}
     </div>
   )
 }
 
-function CastFace({ person, face }) {
+function castCaption(person, face) {
+  const name = face?.name || person.name || "未命名"
+  return [face?.faction, face?.fileNo, name].filter(Boolean).join(" ")
+}
+
+function CastFace({ person, face, onHover }) {
+  const faceRef = useRef(null)
   const [failed, setFailed] = useState(false)
   const name = face?.name || person.name || "未命名"
   const src = face?.avatarUrl || ""
+  const color = FACTION_COLOR[face?.faction] || "#ffffff"
+  const cut = { clipPath: "polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)" }
   return (
-    <span title={name} className="block aspect-[7/9] h-16 shrink-0 overflow-hidden bg-white/10" style={{ clipPath: "polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)" }}>
-      {src && !failed ? (
-        <img src={src} alt={name} draggable={false} referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailed(true)} />
-      ) : (
-        <span className="flex h-full w-full items-center justify-center font-mono text-xs text-white">{name.slice(0, 1)}</span>
-      )}
+    <span
+      ref={faceRef}
+      className="block shrink-0 p-px"
+      style={{ background: color, ...cut }}
+      onMouseEnter={() => onHover?.(faceRef.current, castCaption(person, face))}
+      onMouseLeave={() => onHover?.(null)}
+    >
+      <span className="block aspect-[7/9] h-16 overflow-hidden bg-white/10" style={cut}>
+        {src && !failed ? (
+          <img src={src} alt={name} draggable={false} referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailed(true)} />
+        ) : (
+          <span className="flex h-full w-full items-center justify-center font-mono text-xs text-white">{name.slice(0, 1)}</span>
+        )}
+      </span>
     </span>
   )
 }
@@ -351,7 +410,7 @@ function FocusDossier({ mark }) {
       {mark.media?.items?.length > 0 && <IncidentCover media={mark.media} fit frameClass="mx-auto h-[28rem] w-[38rem] max-w-full shrink-0" />}
       <div className="mt-4 flex items-start gap-6">
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">名稱</p>
+          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">事件名稱</p>
           <h2 className="mt-2 text-lg font-medium text-white">{mark.title}</h2>
           <p className="mt-3 font-mono text-[11px] tracking-[0.16em] text-white/70">分數　{mark.threat}</p>
           {mark.authorName && <p className="mt-2 font-mono text-[11px] tracking-wide text-white/70">{mark.authorName}</p>}
@@ -994,6 +1053,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       )}
       {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
         <>
+          <ThreatReadout mark={marks.find((mark) => mark.id === dossierId)} at={screenOf(marks.find((mark) => mark.id === dossierId))} />
           <EventCast mark={marks.find((mark) => mark.id === dossierId)} at={screenOf(marks.find((mark) => mark.id === dossierId))} />
           <FocusDossier mark={marks.find((mark) => mark.id === dossierId)} />
         </>
