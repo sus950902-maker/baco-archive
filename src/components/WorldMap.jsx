@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore"
 import { threatFill, threatRadius } from "../anomaly"
-import { FACTION_COLOR } from "../characters"
+import { FACTION_COLOR, isInvestigatorFaction } from "../characters"
 import { readMedia } from "../cloudMedia"
 import { db } from "../firebase"
 import { driveId } from "../portrait"
@@ -187,17 +187,134 @@ function castGroups(mark) {
   ].filter((group) => group.people.length > 0)
 }
 
+function WaveDigits({ text }) {
+  const canvasRef = useRef(null)
+  const textRef = useRef(text)
+  textRef.current = text
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return undefined
+    const source = document.createElement("canvas")
+    let frame = 0
+    const start = performance.now()
+    const tick = (now) => {
+      frame = requestAnimationFrame(tick)
+      const value = String(textRef.current)
+      const dpr = window.devicePixelRatio || 1
+      const fontPx = 48
+      const pad = 8
+      const probe = source.getContext("2d")
+      if (!probe) return
+      probe.font = `700 ${fontPx}px "Chakra Petch", sans-serif`
+      const textWidth = Math.ceil(probe.measureText(value).width)
+      const w = textWidth + pad * 2
+      const h = 64
+      const bw = Math.round(w * dpr)
+      const bh = Math.round(h * dpr)
+      if (source.width !== bw || source.height !== bh) {
+        source.width = bw
+        source.height = bh
+      }
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw
+        canvas.height = bh
+      }
+      canvas.style.width = `${w}px`
+      canvas.style.height = `${h}px`
+      const src = source.getContext("2d")
+      if (!src) return
+      src.setTransform(dpr, 0, 0, dpr, 0, 0)
+      src.clearRect(0, 0, w, h)
+      src.font = `700 ${fontPx}px "Chakra Petch", sans-serif`
+      src.lineWidth = 1.5
+      src.strokeStyle = "#dc2626"
+      src.fillStyle = "#dc2626"
+      src.shadowColor = "rgba(0,0,0,0.85)"
+      src.shadowBlur = 10
+      src.shadowOffsetY = 2
+      src.textBaseline = "middle"
+      src.strokeText(value, pad, h / 2)
+      src.fillText(value, pad, h / 2)
+      const ctx = canvas.getContext("2d")
+      if (!ctx) return
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, bw, bh)
+      const scroll = ((now - start) / 1000) * 8
+      for (let y = 0; y < bh; y += 1) {
+        const shift = Math.sin(((y / dpr - scroll) / h) * Math.PI * 8) * 0.42 * dpr
+        ctx.drawImage(source, 0, y, bw, 1, shift, y, bw, 1)
+      }
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  return <canvas ref={canvasRef} className="pointer-events-none absolute" style={{ left: 0, top: 0 }} />
+}
+
 function ThreatReadout({ mark, at }) {
-  const reach = Math.max(at.radius, 36)
+  const reach = Math.max(at.radius, 28)
+  const target = Math.max(0, Math.round(mark.threat))
+  const [phase, setPhase] = useState("wait")
+  const [count, setCount] = useState(0)
+  const [numWidth, setNumWidth] = useState(0)
+  const measureRef = useRef(null)
+  const numberStyle = {
+    fontFamily: "var(--font-display)",
+    WebkitTextStroke: "1.5px #dc2626",
+    paintOrder: "stroke fill",
+    textShadow: "0 2px 10px rgba(0,0,0,0.85)",
+  }
+
+  useLayoutEffect(() => {
+    setNumWidth(measureRef.current?.offsetWidth || 0)
+  }, [target])
+
+  useEffect(() => {
+    setPhase("wait")
+    setCount(0)
+    const lineAt = window.setTimeout(() => setPhase("line"), 420)
+    return () => window.clearTimeout(lineAt)
+  }, [mark.id])
+
+  useEffect(() => {
+    if (phase !== "count") return undefined
+    if (target === 0) return undefined
+    const start = performance.now()
+    const duration = Math.min(460, 150 + target * 1.6)
+    let frame = 0
+    function step(now) {
+      const t = Math.min(1, (now - start) / duration)
+      if (t >= 1) {
+        setCount(target)
+        return
+      }
+      setCount(Math.round(target * (1 - (1 - t) ** 2)))
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [phase, target])
+
   return (
     <div className="pointer-events-none absolute z-20" style={{ left: at.x, top: at.y }}>
-      <span className="absolute top-0 h-px bg-[#dc2626]" style={{ width: reach, transform: "translateY(-50%)" }} />
       <span
-        className="absolute text-5xl leading-none font-bold tracking-tight text-[#dc2626]"
-        style={{ left: reach + 10, top: 0, transform: "translateY(-50%)", fontFamily: "var(--font-display)", WebkitTextStroke: "1.5px #dc2626", paintOrder: "stroke fill", textShadow: "0 2px 10px rgba(0,0,0,0.85)" }}
-      >
-        {mark.threat}
-      </span>
+        className="absolute top-0 h-px origin-left bg-[#dc2626]"
+        style={{ width: phase === "wait" ? 0 : reach + numWidth, transform: "translateY(-50%)", transition: "width 0.18s cubic-bezier(0.2, 0.8, 0.2, 1)" }}
+        onTransitionEnd={(event) => {
+          if (event.propertyName === "width") setPhase((current) => (current === "line" ? "count" : current))
+        }}
+      />
+      <span ref={measureRef} className="invisible absolute text-5xl leading-none font-bold tracking-tight whitespace-nowrap" style={numberStyle} aria-hidden="true">{target}</span>
+      {phase === "count" && (
+        <span className="absolute" style={{ left: reach, top: 0, transform: "translateY(calc(-100% - 6px))" }}>
+          <span className="mb-0.5 block text-right font-mono text-[10px] tracking-[0.12em] whitespace-nowrap text-white/35" style={{ width: numWidth }}>威脅程度</span>
+          <span className="relative -left-2 block h-16">
+            <WaveDigits text={count} />
+          </span>
+        </span>
+      )}
     </div>
   )
 }
@@ -208,6 +325,8 @@ function EventCast({ mark, at }) {
   const [faces, setFaces] = useState({})
   const [shift, setShift] = useState(0)
   const [settling, setSettling] = useState(false)
+  const [placed, setPlaced] = useState(false)
+  const [entering, setEntering] = useState(true)
   const [caption, setCaption] = useState(null)
   const shellRef = useRef(null)
   const scroller = useRef(null)
@@ -216,6 +335,14 @@ function EventCast({ mark, at }) {
 
   useEffect(() => {
     setShift(0)
+    setPlaced(false)
+    setEntering(true)
+    const start = window.setTimeout(() => setPlaced(true), 420)
+    const done = window.setTimeout(() => setEntering(false), 1040)
+    return () => {
+      window.clearTimeout(start)
+      window.clearTimeout(done)
+    }
   }, [castKey])
 
   useEffect(() => {
@@ -226,7 +353,7 @@ function EventCast({ mark, at }) {
         const snap = await getDoc(doc(db, "characters", id))
         if (!snap.exists()) return [id, null]
         const data = snap.data()
-        return [id, { name: data.name || "", avatarUrl: data.avatarUrl || "", faction: data.faction || "", fileNo: data.fileNo || "" }]
+        return [id, { name: data.name || "", avatarUrl: data.avatarUrl || "", faction: data.faction || "", fileNo: data.fileNo || "", department: data.department || "" }]
       } catch {
         return [id, null]
       }
@@ -315,7 +442,7 @@ function EventCast({ mark, at }) {
         <div
           ref={rowRef}
           className="flex w-max items-end"
-          style={{ marginLeft: "50%", transform: `translateX(calc(-50% + ${shift}px))`, transition: settling ? "transform 0.42s cubic-bezier(0.2, 1.35, 0.4, 1)" : "none", filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.95)) drop-shadow(0 14px 24px rgba(0,0,0,0.95))" }}
+          style={{ marginLeft: "50%", transform: placed ? `translateX(calc(-50% + ${shift}px))` : "translateX(calc(-50% - 70vw))", transition: entering ? "transform 0.55s cubic-bezier(0.16, 0.84, 0.32, 1)" : settling ? "transform 0.42s cubic-bezier(0.2, 1.35, 0.4, 1)" : "none", filter: "drop-shadow(0 3px 4px rgba(0,0,0,0.95)) drop-shadow(0 14px 24px rgba(0,0,0,0.95))" }}
         >
           {groups.map((group, index) => (
             <div key={group.label} className={`flex items-end gap-1.5 ${index > 0 ? "ml-5" : ""}`}>
@@ -343,7 +470,8 @@ function EventCast({ mark, at }) {
 
 function castCaption(person, face) {
   const name = face?.name || person.name || "未命名"
-  return [face?.faction, face?.fileNo, name].filter(Boolean).join(" ")
+  const department = isInvestigatorFaction(face?.faction) ? face?.department : ""
+  return [face?.faction, face?.fileNo, department, name].filter(Boolean).join(" ")
 }
 
 function CastFace({ person, face, onHover }) {
@@ -550,6 +678,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       focusRef.current = null
       setFocusId("")
       setDossierId("")
+      setCastId("")
       onLockRef.current?.(false)
       const px = (event.clientX - box.left) / box.width
       const py = (event.clientY - box.top) / box.height
@@ -561,6 +690,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
         focusRef.current = null
         setFocusId("")
         setDossierId("")
+        setCastId("")
         commitView(home)
         return
       }
@@ -591,6 +721,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       focusRef.current = null
       setFocusId("")
       setDossierId("")
+      setCastId("")
       onLockRef.current?.(false)
     }
     let nextW = base.w * factor
@@ -600,6 +731,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       focusRef.current = null
       setFocusId("")
       setDossierId("")
+      setCastId("")
       onLockRef.current?.(false)
       commitView(home)
       return
@@ -741,6 +873,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
   const [aim, setAim] = useState(null)
   const [focusId, setFocusId] = useState("")
   const [dossierId, setDossierId] = useState("")
+  const [castId, setCastId] = useState("")
   const [overMark, setOverMark] = useState(false)
   const cursor = dragging ? " cursor-grabbing" : selecting ? " cursor-crosshair" : overMark ? " cursor-pointer" : " cursor-grab"
 
@@ -833,6 +966,11 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
     onLockRef.current?.(true)
     setHover(null)
     setDossierId("")
+    setCastId("")
+    later(() => {
+      if (motionRef.current !== token) return
+      setCastId(mark.id)
+    }, 0)
     setAim({ x: -72, y: -72, live: false, flash: false })
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -1051,12 +1189,14 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
           />
         </div>
       )}
-      {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
+      {fullscreen && castId && marks.some((mark) => mark.id === castId) && (
         <>
-          <ThreatReadout mark={marks.find((mark) => mark.id === dossierId)} at={screenOf(marks.find((mark) => mark.id === dossierId))} />
-          <EventCast mark={marks.find((mark) => mark.id === dossierId)} at={screenOf(marks.find((mark) => mark.id === dossierId))} />
-          <FocusDossier mark={marks.find((mark) => mark.id === dossierId)} />
+          <ThreatReadout mark={marks.find((mark) => mark.id === castId)} at={screenOf(marks.find((mark) => mark.id === castId))} />
+          <EventCast mark={marks.find((mark) => mark.id === castId)} at={screenOf(marks.find((mark) => mark.id === castId))} />
         </>
+      )}
+      {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
+        <FocusDossier mark={marks.find((mark) => mark.id === dossierId)} />
       )}
     </div>
   )
