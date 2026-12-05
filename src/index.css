@@ -987,7 +987,7 @@ body.page-dark .scanlines {
 }
 
 .map-dossier {
-  animation: map-dossier-open 0.45s ease;
+  animation: map-dossier-open 0.45s ease both;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
@@ -1008,8 +1008,8 @@ body.page-dark .scanlines {
 }
 
 @keyframes map-dossier-open {
-  from { clip-path: inset(0 0 100% 0); }
-  to { clip-path: inset(0 0 0 0); }
+  from { clip-path: inset(0 0 100% 0); opacity: 0; }
+  to { clip-path: inset(0 0 0 0); opacity: 1; }
 }
 
 .announcement-reveal {

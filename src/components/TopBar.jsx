@@ -10,6 +10,39 @@ function formatStamp(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
+const mapLockListeners = new Set()
+
+export function publishMapLock(locked) {
+  mapLockListeners.forEach((listener) => listener(locked))
+}
+
+export function subscribeMapLock(listener) {
+  mapLockListeners.add(listener)
+  return () => mapLockListeners.delete(listener)
+}
+
+const mapReturnListeners = new Set()
+
+export function requestMapReturn() {
+  mapReturnListeners.forEach((listener) => listener())
+}
+
+export function subscribeMapReturn(listener) {
+  mapReturnListeners.add(listener)
+  return () => mapReturnListeners.delete(listener)
+}
+
+const mapHomeListeners = new Set()
+
+export function requestMapHome() {
+  mapHomeListeners.forEach((listener) => listener())
+}
+
+export function subscribeMapHome(listener) {
+  mapHomeListeners.add(listener)
+  return () => mapHomeListeners.delete(listener)
+}
+
 const LINKS = [
   { href: "#overview", label: "01 管理局介紹" },
   { href: "#guidelines", label: "02 企劃玩法" },
@@ -100,7 +133,7 @@ function readActiveId(uid) {
   return readActiveCharacterId(uid)
 }
 
-function CharacterSwitch({ user, covered }) {
+function CharacterSwitch({ user, covered, locked }) {
   const cached = peekBoundRoster()
   const [records, setRecords] = useState(cached.records)
   const [open, setOpen] = useState(false)
@@ -234,6 +267,7 @@ function CharacterSwitch({ user, covered }) {
                     if (record.id === active?.id) return
                     setActiveId(record.id)
                     setSwitchNote({ id: record.id, name: characterTitle(record), faction: record.faction, at: Date.now() })
+                    if (locked) requestMapHome()
                   }}
                   className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-white/10 ${selected ? "bg-white/10" : ""}`}
                 >
@@ -322,12 +356,15 @@ export default function TopBar({
   const [results, setResults] = useState([])
   const [searching, setSearching] = useState(false)
   const [confirmEntry, setConfirmEntry] = useState("")
+  const [mapLocked, setMapLocked] = useState(false)
   const granting = useRef(false)
 
   useEffect(() => {
     const timer = setInterval(() => setStamp(formatStamp(new Date())), 1000)
     return () => clearInterval(timer)
   }, [])
+
+  useEffect(() => subscribeMapLock(setMapLocked), [])
 
   useEffect(() => {
     const sync = () => setLink(readLink())
@@ -521,7 +558,7 @@ export default function TopBar({
           </button>
         )}
       </div>
-      {page === "intranet" && (
+      {page === "intranet" && !mapLocked && (
         <div className="absolute top-full right-4 z-10 mt-3 flex items-start gap-2 sm:right-6">
           <button
             type="button"
@@ -556,7 +593,7 @@ export default function TopBar({
 
       {page === "intranet" && (
         <div className="fixed left-4 z-[15] mt-3 sm:left-6" style={{ top: headerHeight }}>
-          <CharacterSwitch user={user} covered={open} />
+          <CharacterSwitch user={user} covered={open} locked={mapLocked} />
         </div>
       )}
 

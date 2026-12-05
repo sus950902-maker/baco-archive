@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { addDoc, collection, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore"
 import { intelBonus, sanityCost } from "../anomaly"
-import { isInvestigatorFaction } from "../characters"
+import { FACTION_COLOR, isInvestigatorFaction } from "../characters"
 import { peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
 import { readActiveCharacterId, subscribeActiveCharacter } from "./TopBar"
 import { readMedia, resolveCloudMedia } from "../cloudMedia"
@@ -49,6 +49,9 @@ export default function DisasterBoard({ user, onNotice }) {
   const [text, setText] = useState("")
   const [clues, setClues] = useState([""])
   const [victims, setVictims] = useState([])
+  const [victimQuery, setVictimQuery] = useState("")
+  const [victimOpen, setVictimOpen] = useState(false)
+  const victimBox = useRef(null)
   const [point, setPoint] = useState(null)
   const [mediaLink, setMediaLink] = useState("")
   const [mediaPreview, setMediaPreview] = useState(null)
@@ -96,23 +99,39 @@ export default function DisasterBoard({ user, onNotice }) {
 
   const owned = records.filter((record) => user && record.ownerUid === user.uid)
   const active = owned.find((record) => record.id === activeId) || owned[0] || null
-  const targets = records.filter((record) => record.faction === "民眾" || isInvestigatorFaction(record.faction))
+  const victimChoices = records.filter((record) => record.faction === "調查員" || record.faction === "議會" || record.faction === "民眾")
+  const victimQueryText = victimQuery.trim().toLowerCase()
+  const victimMatches = victimChoices.filter((record) => {
+    if (!victimQueryText) return true
+    return `${record.faction} ${record.fileNo || ""} ${record.name || ""}`.toLowerCase().includes(victimQueryText)
+  })
   const canAuthor = active?.faction === "異常"
   const canParse = isInvestigatorFaction(active?.faction) && active?.department === "情報監測部"
   const canHandle = isInvestigatorFaction(active?.faction)
   const mine = incidents.filter((incident) => active && incident.authorCharacterId === active.id)
 
   function toggleVictim(record) {
-    setVictims((current) => current.some((item) => item.id === record.id)
-      ? current.filter((item) => item.id !== record.id)
-      : [...current, { id: record.id, name: record.name || "未命名", faction: record.faction }])
+    setVictims((current) => {
+      if (current.some((item) => item.id === record.id)) return current.filter((item) => item.id !== record.id)
+      if (current.length >= 8) return current
+      return [...current, { id: record.id, name: record.name || "未命名", faction: record.faction, fileNo: record.fileNo || "" }]
+    })
   }
+
+  useEffect(() => {
+    if (!victimOpen) return undefined
+    const close = (event) => {
+      if (!victimBox.current?.contains(event.target)) setVictimOpen(false)
+    }
+    document.addEventListener("pointerdown", close)
+    return () => document.removeEventListener("pointerdown", close)
+  }, [victimOpen])
 
   async function publish(event) {
     event.preventDefault()
     const hidden = clues.map((item) => item.trim()).filter(Boolean)
-    if (!title.trim() || !text.trim()) {
-      setError("請填寫事件名稱與描述")
+    if (!title.trim()) {
+      setError("請填寫事件名稱")
       return
     }
     if (!hidden.length || hidden.length > 3) {
@@ -218,7 +237,7 @@ export default function DisasterBoard({ user, onNotice }) {
       <section className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-16 sm:px-6 sm:py-24">
         <div className="reveal-right mb-5">
           <p className="font-mono text-[11px] tracking-[0.22em] text-comment">ANOMALY // INCIDENT</p>
-          <h2 className="mt-2 text-2xl font-medium sm:text-3xl">異常災害</h2>
+          <h2 className="mt-2 text-2xl font-medium sm:text-3xl">已投稿異常災害</h2>
         </div>
         {error && <p className="mb-4 font-mono text-[11px] text-alert">{error}</p>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -236,7 +255,7 @@ export default function DisasterBoard({ user, onNotice }) {
         </div>
         {!mine.length && <p className="font-mono text-xs tracking-wide text-ash">尚無你造成的異常事件</p>}
         <div className="mt-auto flex justify-center pt-10">
-          <button type="button" onClick={() => { setError(""); setComposing(true) }} className={buttonClass}>[ 製造新異常災害 ]</button>
+          <button type="button" onClick={() => { setError(""); setComposing(true) }} className={`mx-auto block w-fit ${buttonClass} hover:!border-black hover:!bg-black hover:!text-white`}>[ 製造新異常災害 ]</button>
         </div>
       </section>
     )
@@ -265,24 +284,67 @@ export default function DisasterBoard({ user, onNotice }) {
         <form onSubmit={publish} className="panel hud-corner mb-6 grid gap-4 p-5 sm:p-6">
           <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
             事件名稱
-            <input value={title} maxLength={40} disabled={busy} onChange={(event) => setTitle(event.target.value)} className={fieldClass} />
+            <input value={title} maxLength={40} disabled={busy} placeholder="造成的事件名稱" onChange={(event) => setTitle(event.target.value)} className={fieldClass} />
           </label>
           <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
             事件描述
-            <textarea value={text} maxLength={600} disabled={busy} onChange={(event) => setText(event.target.value)} className={`${fieldClass} min-h-24`} />
+            <textarea value={text} disabled={busy} placeholder="為你的事件進行一段介紹，不限字數，可不填" onChange={(event) => setText(event.target.value)} className={`${fieldClass} min-h-24`} />
           </label>
           <div>
             <p className="font-mono text-[11px] tracking-[0.16em] text-ash">受害者</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {targets.map((record) => {
-                const picked = victims.some((item) => item.id === record.id)
-                return (
-                  <button key={record.id} type="button" disabled={busy} onClick={() => toggleVictim(record)} className={`border px-2 py-1 font-mono text-[11px] ${picked ? "border-alert text-alert" : "border-black/20 text-ink"}`}>
-                    {record.faction} {record.name || "未命名"}
-                  </button>
-                )
-              })}
+            <div ref={victimBox} className="relative">
+              <input
+                value={victimQuery}
+                disabled={busy}
+                placeholder="搜尋調查員、議會或民眾"
+                onFocus={() => setVictimOpen(true)}
+                onChange={(event) => { setVictimQuery(event.target.value); setVictimOpen(true) }}
+                className={fieldClass}
+              />
+              {victimOpen && (
+                <ul className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto border border-black/20 bg-white">
+                  {victimMatches.map((record) => {
+                    const picked = victims.some((item) => item.id === record.id)
+                    return (
+                      <li key={record.id}>
+                        <button type="button" disabled={busy} onClick={() => toggleVictim(record)} className={`block w-full px-3 py-2 text-left font-mono text-[11px] hover:bg-black/5 ${picked ? "text-alert" : "text-ink"}`}>
+                          {record.faction} {record.fileNo ? `${record.fileNo} ` : ""}{record.name || "未命名"}
+                        </button>
+                      </li>
+                    )
+                  })}
+                  {!victimMatches.length && <li className="px-3 py-2 font-mono text-[11px] text-ash">沒有符合的調查員、議會或民眾</li>}
+                </ul>
+              )}
             </div>
+            {victims.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {victims.map((item) => (
+                  <button key={item.id} type="button" disabled={busy} onClick={() => toggleVictim(item)} className="inline-flex items-center gap-1.5 border px-2 py-1 font-mono text-[11px] text-white" style={{ backgroundColor: FACTION_COLOR[item.faction] || "#5c5854", borderColor: FACTION_COLOR[item.faction] || "#5c5854" }}>
+                    <span aria-hidden="true">×</span>
+                    {item.faction}{item.fileNo ? ` ${item.fileNo}` : ""} {item.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <p className="font-mono text-[11px] tracking-[0.16em] text-ash">隱藏信息</p>
+            {clues.map((clue, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <input value={clue} maxLength={80} disabled={busy} placeholder={index === 0 ? "為你的事件填寫1~3條隱藏信息或規則 ( 例：使用酸性物質能有效抑制活性 )" : ""} onChange={(event) => setClues((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} className={`${fieldClass} min-w-0 flex-1`} />
+                {clues.length > 1 && (
+                  <button type="button" disabled={busy} onClick={() => setClues((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="mt-2 shrink-0 font-mono text-[11px] text-ash hover:text-alert">
+                    [ 刪除 ]
+                  </button>
+                )}
+              </div>
+            ))}
+            {clues.length < 3 && (
+              <button type="button" disabled={busy} onClick={() => setClues((current) => [...current, ""])} className="mt-2 font-mono text-[11px] text-ash hover:text-ink">
+                [ 增加一條信息 ]
+              </button>
+            )}
           </div>
           <div>
             <p className="font-mono text-[11px] tracking-[0.16em] text-ash">災害位置{point ? "　已選定" : ""}</p>
@@ -300,19 +362,8 @@ export default function DisasterBoard({ user, onNotice }) {
             )}
             {mediaNote && <p className={`mt-2 text-center font-mono text-[11px] ${mediaNote === "讀取預覽" ? "text-ash" : "text-alert"}`}>{mediaNote}</p>}
           </div>
-          <div>
-            <p className="font-mono text-[11px] tracking-[0.16em] text-ash">隱藏信息</p>
-            {clues.map((clue, index) => (
-              <input key={index} value={clue} maxLength={80} disabled={busy} onChange={(event) => setClues((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} className={fieldClass} />
-            ))}
-            {clues.length < 3 && (
-              <button type="button" disabled={busy} onClick={() => setClues((current) => [...current, ""])} className="mt-2 font-mono text-[11px] text-ash hover:text-ink">
-                [ 增加一條信息 ]
-              </button>
-            )}
-          </div>
           {error && <p className="font-mono text-[11px] text-alert">{error}</p>}
-          <button type="submit" disabled={busy} className={`w-fit ${buttonClass}`}>[ 投稿 ]</button>
+          <button type="submit" disabled={busy} className={`mx-auto block w-fit ${buttonClass} hover:!border-black hover:!bg-black hover:!text-white`}>[ 投稿 ]</button>
         </form>
       )}
       {error && !canAuthor && <p className="mb-4 font-mono text-[11px] text-alert">{error}</p>}

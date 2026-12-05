@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore"
 import { threatFill, threatRadius } from "../anomaly"
-import { FACTION_COLOR, isInvestigatorFaction } from "../characters"
+import { FACTION_COLOR } from "../characters"
 import { readMedia } from "../cloudMedia"
 import { db } from "../firebase"
 import { driveId } from "../portrait"
 import GradeMark from "./GradeMark"
+import { subscribeMapHome, subscribeMapReturn } from "./TopBar"
 import IncidentCover from "./IncidentCover"
 import { MAP_FRAME, WORLD_LAND } from "./worldLand"
 
@@ -253,7 +254,7 @@ function WaveDigits({ text }) {
   return <canvas ref={canvasRef} className="pointer-events-none absolute" style={{ left: 0, top: 0 }} />
 }
 
-function ThreatReadout({ mark, at }) {
+function ThreatReadout({ mark, at, settled }) {
   const reach = Math.max(at.radius, 28)
   const target = Math.max(0, Math.round(mark.threat))
   const [phase, setPhase] = useState("wait")
@@ -274,9 +275,10 @@ function ThreatReadout({ mark, at }) {
   useEffect(() => {
     setPhase("wait")
     setCount(0)
-    const lineAt = window.setTimeout(() => setPhase("line"), 420)
-    return () => window.clearTimeout(lineAt)
-  }, [mark.id])
+    if (!settled) return undefined
+    setPhase("line")
+    return undefined
+  }, [mark.id, settled])
 
   useEffect(() => {
     if (phase !== "count") return undefined
@@ -332,6 +334,7 @@ function EventCast({ mark, at }) {
   const scroller = useRef(null)
   const rowRef = useRef(null)
   const drag = useRef(null)
+  const wheelTimer = useRef(0)
 
   useEffect(() => {
     setShift(0)
@@ -342,6 +345,7 @@ function EventCast({ mark, at }) {
     return () => {
       window.clearTimeout(start)
       window.clearTimeout(done)
+      window.clearTimeout(wheelTimer.current)
     }
   }, [castKey])
 
@@ -410,7 +414,7 @@ function EventCast({ mark, at }) {
     }
   }
 
-  function showCaption(node, text) {
+  function showCaption(node, parts) {
     const shell = shellRef.current
     if (!node || !shell) {
       setCaption(null)
@@ -418,7 +422,7 @@ function EventCast({ mark, at }) {
     }
     const frame = shell.getBoundingClientRect()
     const box = node.getBoundingClientRect()
-    setCaption({ text, x: box.left + box.width / 2 - frame.left, y: box.top - frame.top })
+    setCaption({ parts, x: box.left + box.width / 2 - frame.left, y: box.top - frame.top })
   }
 
   return (
@@ -435,7 +439,14 @@ function EventCast({ mark, at }) {
         onPointerCancel={onPointerUp}
         onWheel={(event) => {
           event.stopPropagation()
+          setSettling(false)
           moveTo(shift - (event.deltaY || event.deltaX))
+          window.clearTimeout(wheelTimer.current)
+          wheelTimer.current = window.setTimeout(() => {
+            if (!fitsInside()) return
+            setSettling(true)
+            setShift(0)
+          }, 140)
         }}
         className="cast-rail pointer-events-auto cursor-grab touch-pan-x overflow-hidden py-6 overscroll-contain active:cursor-grabbing"
       >
@@ -457,21 +468,30 @@ function EventCast({ mark, at }) {
         </div>
       </div>
       {caption && (
-        <p
+          <p
           className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-full bg-black/80 px-2 py-1 font-mono text-[11px] tracking-wide whitespace-nowrap text-white"
           style={{ left: caption.x, top: caption.y - 6 }}
         >
-          {caption.text}
+          {caption.parts.map((part, index) => (
+            <span key={index} style={{ color: part.color }}>{index > 0 ? ` ${part.text}` : part.text}</span>
+          ))}
         </p>
       )}
     </div>
   )
 }
 
-function castCaption(person, face) {
+function castParts(person, face) {
   const name = face?.name || person.name || "未命名"
-  const department = isInvestigatorFaction(face?.faction) ? face?.department : ""
-  return [face?.faction, face?.fileNo, department, name].filter(Boolean).join(" ")
+  const faction = face?.faction || ""
+  const tone = FACTION_COLOR[faction] || "#ffffff"
+  const department = faction === "異常" || faction === "民眾" ? "" : face?.department || ""
+  const parts = []
+  if (faction) parts.push({ text: faction, color: tone })
+  if (department) parts.push({ text: department, color: tone })
+  if (face?.fileNo) parts.push({ text: face.fileNo, color: "#ffffff" })
+  parts.push({ text: name, color: "#ffffff" })
+  return parts
 }
 
 function CastFace({ person, face, onHover }) {
@@ -486,7 +506,7 @@ function CastFace({ person, face, onHover }) {
       ref={faceRef}
       className="block shrink-0 p-px"
       style={{ background: color, ...cut }}
-      onMouseEnter={() => onHover?.(faceRef.current, castCaption(person, face))}
+      onMouseEnter={() => onHover?.(faceRef.current, castParts(person, face))}
       onMouseLeave={() => onHover?.(null)}
     >
       <span className="block aspect-[7/9] h-16 overflow-hidden bg-white/10" style={cut}>
@@ -652,7 +672,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
     function fit() {
       const next = screenHome(width, height, svgRef.current)
       homeRef.current = next
-      if (aimingRef.current) return
+      if (aimingRef.current || returningRef.current) return
       commitView(focusFrameRef.current() || next)
     }
     fit()
@@ -676,6 +696,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       if (!box.width || !box.height || aimingRef.current) return
       cancelAnimationFrame(flyRef.current)
       focusRef.current = null
+      lockedRef.current = false
+      returnViewRef.current = null
       setFocusId("")
       setDossierId("")
       setCastId("")
@@ -719,6 +741,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
     if (!box?.width || !box.height) return
     if (Math.abs(factor - 1) > 0.02) {
       focusRef.current = null
+      lockedRef.current = false
+      returnViewRef.current = null
       setFocusId("")
       setDossierId("")
       setCastId("")
@@ -729,6 +753,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
     const minW = home.w / MAX_ZOOM
     if (nextW >= home.w) {
       focusRef.current = null
+      lockedRef.current = false
+      returnViewRef.current = null
       setFocusId("")
       setDossierId("")
       setCastId("")
@@ -804,6 +830,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
     const dx = event.clientX - drag.x
     const dy = event.clientY - drag.y
     if (Math.hypot(dx, dy) > 4) {
+      if (!drag.moved && event.pointerType !== "touch" && lockedRef.current) releaseLock()
       drag.moved = true
       setDragging(true)
     }
@@ -846,6 +873,8 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
         lockOnto(mark)
         return
       }
+      returnFromLock()
+      return
     }
     if (!selecting || !onPick) return
     const box = svgRef.current?.getBoundingClientRect()
@@ -864,6 +893,10 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
   const frameRef = useRef(null)
   const tipRef = useRef(null)
   const focusRef = useRef(null)
+  const lockedRef = useRef(false)
+  const returningRef = useRef(false)
+  const returnViewRef = useRef(null)
+  const returnHomeRef = useRef(() => {})
   const focusFrameRef = useRef(() => null)
   const flyRef = useRef(0)
   const motionRef = useRef(0)
@@ -873,6 +906,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
   const [aim, setAim] = useState(null)
   const [focusId, setFocusId] = useState("")
   const [dossierId, setDossierId] = useState("")
+  const [dossierKey, setDossierKey] = useState(0)
   const [castId, setCastId] = useState("")
   const [overMark, setOverMark] = useState(false)
   const cursor = dragging ? " cursor-grabbing" : selecting ? " cursor-crosshair" : overMark ? " cursor-pointer" : " cursor-grab"
@@ -880,6 +914,37 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
   useEffect(() => {
     if (focusId || aim) setHover(null)
   }, [focusId, aim])
+
+  function returnFromLock() {
+    if (!lockedRef.current || !returnViewRef.current) return
+    const target = returnViewRef.current
+    releaseLock()
+    flyTo(target)
+  }
+
+  function returnHomeFromLock() {
+    if (!fullscreen || !lockedRef.current) return
+    const target = { ...homeRef.current }
+    returningRef.current = true
+    releaseLock()
+    flyTo(target, () => {
+      returningRef.current = false
+    })
+  }
+  returnHomeRef.current = returnHomeFromLock
+
+  function releaseLock() {
+    lockedRef.current = false
+    returnViewRef.current = null
+    stopMotion()
+    aimingRef.current = false
+    focusRef.current = null
+    setFocusId("")
+    setDossierId("")
+    setCastId("")
+    setAim(null)
+    onLockRef.current?.(false)
+  }
 
   function stopMotion() {
     motionRef.current += 1
@@ -959,10 +1024,12 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
   }
 
   function lockOnto(mark) {
+    if (!returnViewRef.current) returnViewRef.current = { ...viewRef.current }
     const screen = screenOf(mark)
     stopMotion()
     const token = motionRef.current
     aimingRef.current = true
+    lockedRef.current = true
     onLockRef.current?.(true)
     setHover(null)
     setDossierId("")
@@ -971,6 +1038,19 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       if (motionRef.current !== token) return
       setCastId(mark.id)
     }, 0)
+    const target = focusFrame(mark)
+    const current = viewRef.current
+    const still = Math.hypot(target.x - current.x, target.y - current.y) < current.w * 0.004
+      && Math.abs(target.w - current.w) < current.w * 0.01
+    if (still) {
+      aimingRef.current = false
+      setAim(null)
+      focusRef.current = mark
+      setFocusId(mark.id)
+      setDossierId(mark.id)
+      setDossierKey((key) => key + 1)
+      return
+    }
     setAim({ x: -72, y: -72, live: false, flash: false })
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -991,11 +1071,16 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       flyTo(focusFrame(mark), () => {
         if (motionRef.current !== token) return
         setDossierId(mark.id)
+        setDossierKey((key) => key + 1)
       })
     }, 620)
   }
 
   focusFrameRef.current = () => (focusRef.current ? focusFrame(focusRef.current) : null)
+
+  useEffect(() => subscribeMapReturn(returnFromLock), [])
+
+  useEffect(() => subscribeMapHome(() => returnHomeRef.current()), [])
 
   useEffect(() => () => stopMotion(), [])
 
@@ -1191,12 +1276,12 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
       )}
       {fullscreen && castId && marks.some((mark) => mark.id === castId) && (
         <>
-          <ThreatReadout mark={marks.find((mark) => mark.id === castId)} at={screenOf(marks.find((mark) => mark.id === castId))} />
+          <ThreatReadout mark={marks.find((mark) => mark.id === castId)} at={screenOf(marks.find((mark) => mark.id === castId))} settled={dossierId === castId} />
           <EventCast mark={marks.find((mark) => mark.id === castId)} at={screenOf(marks.find((mark) => mark.id === castId))} />
         </>
       )}
       {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
-        <FocusDossier mark={marks.find((mark) => mark.id === dossierId)} />
+        <FocusDossier key={dossierKey} mark={marks.find((mark) => mark.id === dossierId)} />
       )}
     </div>
   )

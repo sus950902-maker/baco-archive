@@ -6,7 +6,7 @@ import AnnouncementLine from "./AnnouncementLine"
 import WorldMap from "./WorldMap"
 import { peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
 import { isInvestigatorFaction } from "../characters"
-import { readActiveCharacterId, subscribeActiveCharacter } from "./TopBar"
+import { publishMapLock, readActiveCharacterId, requestMapHome, subscribeActiveCharacter } from "./TopBar"
 
 const POP_MS = 3000
 
@@ -75,6 +75,18 @@ export default function Intranet({ user }) {
   useEffect(() => {
     if (!showAction) setActing(false)
   }, [showAction])
+
+  useEffect(() => {
+    publishMapLock(mapLocked)
+    return () => publishMapLock(false)
+  }, [mapLocked])
+
+  const previousActive = useRef(activeId)
+  useEffect(() => {
+    if (previousActive.current === activeId) return
+    previousActive.current = activeId
+    if (mapLocked) requestMapHome()
+  }, [activeId, mapLocked])
 
   return (
     <section className="relative flex w-full flex-1 flex-col">
