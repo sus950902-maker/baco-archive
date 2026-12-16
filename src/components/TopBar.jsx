@@ -142,7 +142,9 @@ function CharacterSwitch({ user, covered, locked }) {
   const rootRef = useRef(null)
   const waveRef = useRef(null)
   const sourceRef = useRef(null)
+  const warpUntil = useRef(0)
   const [waveReady, setWaveReady] = useState(0)
+  const [glitch, setGlitch] = useState(true)
   const owned = records
     .filter((record) => user && record.ownerUid === user.uid)
     .sort((left, right) => characterTitle(left).localeCompare(characterTitle(right), "zh-Hant"))
@@ -171,10 +173,15 @@ function CharacterSwitch({ user, covered, locked }) {
   }, [user, activeId])
 
   useEffect(() => {
+    setGlitch(true)
+  }, [active?.avatarUrl])
+
+  useEffect(() => {
     const canvas = waveRef.current
     const img = sourceRef.current
-    if (!canvas || !img) return undefined
+    if (!glitch || !canvas || !img) return undefined
     let frame = 0
+    let blocked = false
     const start = performance.now()
     const tick = (now) => {
       frame = requestAnimationFrame(tick)
@@ -191,24 +198,59 @@ function CharacterSwitch({ user, covered, locked }) {
       }
       const ctx = canvas.getContext("2d")
       if (!ctx) return
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.fillStyle = "#fff"
-      ctx.fillRect(0, 0, w, h)
+      const t = (now - start) / 1000
       const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight)
       const sw = w / scale
       const sh = h / scale
       const sx = (img.naturalWidth - sw) / 2
       const sy = (img.naturalHeight - sh) / 2
-      const scroll = ((now - start) / 1000) * 8
-      const rowSh = Math.max(sh / h, 0.01)
-      for (let y = 0; y < h; y += 1) {
-        const shift = Math.sin(((y - scroll) / h) * Math.PI * 8) * 0.42
-        ctx.drawImage(img, sx, sy + (y / h) * sh, sw, rowSh, shift, y, w, 1)
+      try {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        const rowSh = Math.max(sh / h, 0.01)
+        const warpLeft = warpUntil.current - now
+        const warping = warpLeft > 0
+        ctx.fillStyle = warping ? "#000" : "#fff"
+        ctx.fillRect(0, 0, w, h)
+        if (warping) {
+          const amp = 16
+          for (let y = 0; y < h; y += 1) {
+            const block = Math.floor(y / 2)
+            const jump = (Math.sin(block * 2.4 + t * 36) > 0 ? 1 : -1) * amp * (0.18 + (block % 3) * 0.1)
+            const shift = Math.sin(y * 0.42 + t * 26) * amp * 0.4 + jump
+            ctx.drawImage(img, sx, sy + (y / h) * sh, sw, rowSh, shift, y, w, 1)
+          }
+        } else {
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h)
+          const phase = t % 4.6
+          if (phase < 0.16) {
+            const burst = Math.floor(t / 4.6)
+            ctx.fillStyle = "#000"
+            for (let y = 0; y < h; y += 1) {
+              const spike = Math.sin(Math.floor(y / 3) * 1.7 + burst * 4.1)
+              if (spike < 0.72) continue
+              const shift = (spike - 0.72) * 8
+              ctx.fillRect(0, y, w, 1)
+              ctx.drawImage(img, sx, sy + (y / h) * sh, sw, rowSh, shift, y, w, 1)
+            }
+          }
+        }
+        for (let y = 0; y < h; y += 2) {
+          const pulse = Math.sin(y * 0.08 - t * 1.4) * 0.55 + Math.sin(t * 2.2 + y * 0.02) * 0.45
+          ctx.fillStyle = pulse > 0
+            ? `rgba(255,255,255,${(pulse * 0.16).toFixed(3)})`
+            : `rgba(0,0,0,${(-pulse * 0.28).toFixed(3)})`
+          ctx.fillRect(0, y, w, 2)
+        }
+      } catch {
+        if (blocked) return
+        blocked = true
+        cancelAnimationFrame(frame)
+        setGlitch(false)
       }
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [active?.avatarUrl, waveReady])
+  }, [active?.avatarUrl, waveReady, glitch])
 
   useEffect(() => {
     if (!open) return undefined
@@ -240,15 +282,23 @@ function CharacterSwitch({ user, covered, locked }) {
       >
         {active.avatarUrl ? (
           <span className="id-photo-plate">
-            <canvas ref={waveRef} className="h-full w-full" />
-            <img
-              ref={sourceRef}
-              src={active.avatarUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="pointer-events-none absolute h-0 w-0 opacity-0"
-              onLoad={() => setWaveReady((count) => count + 1)}
-            />
+            {glitch ? (
+              <>
+                <canvas ref={waveRef} className="h-full w-full" />
+                <img
+                  ref={sourceRef}
+                  src={active.avatarUrl}
+                  alt=""
+                  crossOrigin="anonymous"
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none absolute h-0 w-0 opacity-0"
+                  onLoad={() => setWaveReady((count) => count + 1)}
+                  onError={() => setGlitch(false)}
+                />
+              </>
+            ) : (
+              <img src={active.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+            )}
           </span>
         ) : (
           <span className="flex h-full w-full items-center justify-center font-mono text-[10px] text-white">{characterTitle(active).slice(0, 1)}</span>
@@ -265,6 +315,7 @@ function CharacterSwitch({ user, covered, locked }) {
                   onClick={() => {
                     setOpen(false)
                     if (record.id === active?.id) return
+                    warpUntil.current = performance.now() + 100
                     setActiveId(record.id)
                     setSwitchNote({ id: record.id, name: characterTitle(record), faction: record.faction, at: Date.now() })
                     if (locked) requestMapHome()

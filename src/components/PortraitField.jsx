@@ -1,7 +1,8 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react"
 import { clampPortrait, fitPortrait, portraitOffset, portraitRatio, portraitSources } from "../portrait"
+import IdCard from "./IdCard"
 
-const PortraitField = forwardRef(function PortraitField({ existingUrl = "", ratio, scale = 1, disabled = false, children }, ref) {
+const PortraitField = forwardRef(function PortraitField({ existingUrl = "", ratio, scale = 1, disabled = false, fileNo = "", avatarUrl = "", name = "", faction = "", department = "", sanity = null, tags = [] }, ref) {
   const frameRef = useRef(null)
   const drag = useRef(null)
   const [link, setLink] = useState(existingUrl)
@@ -81,6 +82,32 @@ const PortraitField = forwardRef(function PortraitField({ existingUrl = "", rati
     )
   }
 
+  const portraitImage = preview ? (
+    <img
+      src={preview}
+      alt=""
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onLoad={(event) => {
+        setError("")
+        setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
+      }}
+      onError={() => {
+        if (sourceIndex + 1 < sources.length) {
+          setSourceIndex(sourceIndex + 1)
+          return
+        }
+        setSources([])
+        setSourceIndex(0)
+        setError("無法從這個雲端網址讀取立繪。請確認連結已開放檢視，並貼上檔案分享網址。")
+      }}
+      className="absolute max-w-none select-none"
+      style={{ width: size.width || undefined, height: size.height || undefined, left: placed.x, top: placed.y }}
+    />
+  ) : (
+    <span className="flex h-full items-center justify-center px-2 text-center font-mono text-[10px] text-[#8a8a8a]">立繪</span>
+  )
+
   return (
     <div className="min-w-0 max-w-full">
       <div className="flex min-w-0 flex-wrap items-end gap-3">
@@ -104,7 +131,7 @@ const PortraitField = forwardRef(function PortraitField({ existingUrl = "", rati
           <input
             type="range"
             min="1"
-            max="6"
+            max="12"
             step="0.01"
             value={zoom}
             disabled={disabled}
@@ -121,64 +148,83 @@ const PortraitField = forwardRef(function PortraitField({ existingUrl = "", rati
           />
         </label>
       )}
-      <p className="mt-2 font-mono text-[10px] tracking-wide text-ash">可放大並拖曳。超出框線的部分會被裁切，上緣仍可略為超出。</p>
+      <p className="mt-2 font-mono text-[10px] tracking-wide text-ash">在右側立繪編輯卡上放大並拖曳。超出框線的部分會被裁切。</p>
       {error && <p className="mt-2 font-mono text-[11px] text-alert">{error}</p>}
+      <div className="mt-4 grid items-start gap-6 sm:grid-cols-2">
       <div>
         <p className="text-center font-mono text-[11px] tracking-[0.16em] text-ash">角色卡預覽</p>
-        <div className="mt-2 min-w-0 w-full overflow-visible pt-16">
-          <div className="roster-slot min-w-0">
-            <div className="character-shadow">
-            <div className="panel character-card character-sheet relative min-h-[var(--portrait-h)] w-full min-w-0 max-w-full pr-[var(--portrait-w)]">
-              <span className="character-logo-clip" aria-hidden="true">
-                <img src="/logo4.png" alt="" className="character-logo" />
-              </span>
-              <div data-card-copy className="relative z-[4] flex w-full min-w-0 items-end gap-4 p-4 max-sm:gap-[clamp(0.5rem,3cqw,1rem)] max-sm:p-[clamp(0.6rem,3.5cqw,1rem)]">
-                {children}
-              </div>
-              <div
-                ref={frameRef}
-                className={`portrait-frame shadow-[inset_1px_0_0_rgba(0,0,0,0.45)] ${preview ? "cursor-grab touch-none" : ""}`}
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={() => {
-                  drag.current = null
-                }}
-                onPointerCancel={() => {
-                  drag.current = null
-                }}
-              >
-                {preview ? (
-                  <img
-                    src={preview}
-                    alt=""
-                    draggable={false}
-                    referrerPolicy="no-referrer"
-                    onLoad={(event) => {
-                      setError("")
-                      setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
-                    }}
-                    onError={() => {
-                      if (sourceIndex + 1 < sources.length) {
-                        setSourceIndex(sourceIndex + 1)
-                        return
-                      }
-                      setSources([])
-                      setSourceIndex(0)
-                      setError("無法從這個雲端網址讀取立繪。請確認連結已開放檢視，並貼上檔案分享網址。")
-                    }}
-                    className="absolute max-w-none select-none"
-                    style={{ width: size.width || undefined, height: size.height || undefined, left: placed.x, top: placed.y }}
-                  />
-                ) : (
-                  <span className="flex h-full items-center justify-center px-2 text-center font-mono text-[10px] text-ash">NO IMAGE</span>
-                )}
-              </div>
-              <span className="character-foot" aria-hidden="true" />
-            </div>
-            </div>
-          </div>
+        <div className="roster-slot mt-2">
+        <div
+          className="id-stage"
+          onPointerMove={(event) => {
+            if (event.pointerType !== "mouse") return
+            const node = event.currentTarget
+            const box = node.getBoundingClientRect()
+            const x = (event.clientX - box.left) / box.width - 0.5
+            const y = (event.clientY - box.top) / box.height - 0.5
+            node.style.setProperty("--tilt-x", `${(y * 16).toFixed(2)}deg`)
+            node.style.setProperty("--tilt-y", `${(-x * 18).toFixed(2)}deg`)
+            node.style.setProperty("--shade-x", `${(-x * 10).toFixed(1)}px`)
+            node.style.setProperty("--shade-y", `${(-y * 8).toFixed(1)}px`)
+            node.style.setProperty("--edge-x", `${(x * 3).toFixed(2)}px`)
+            node.style.setProperty("--edge-y", `${(Math.max(0, y) * 3).toFixed(2)}px`)
+            node.style.setProperty("--glare-x", `${(84 + x * 28).toFixed(1)}%`)
+            node.style.setProperty("--glare-y", `${(10 + y * 24).toFixed(1)}%`)
+            node.style.setProperty("--glare", Math.min(0.68, Math.max(0.2, 0.38 + x * 0.26 - y * 0.26)).toFixed(2))
+          }}
+          onPointerLeave={(event) => {
+            const node = event.currentTarget
+            node.style.removeProperty("--tilt-x")
+            node.style.removeProperty("--tilt-y")
+            node.style.removeProperty("--shade-x")
+            node.style.removeProperty("--shade-y")
+            node.style.removeProperty("--edge-x")
+            node.style.removeProperty("--edge-y")
+            node.style.removeProperty("--glare-x")
+            node.style.removeProperty("--glare-y")
+            node.style.removeProperty("--glare")
+          }}
+        >
+        <div className="id-shade" aria-hidden="true" />
+        <div className="id-tilt">
+        <span className="id-edge" aria-hidden="true"><span className="id-edge-shape"></span></span>
+        <IdCard
+          mode="preview"
+          fileNo={fileNo}
+          name={name}
+          faction={faction}
+          department={department}
+          avatarUrl={avatarUrl}
+          portraitNode={portraitImage}
+          sanity={sanity}
+          tags={tags}
+        />
         </div>
-        <p className="mt-3 text-center font-mono text-[10px] tracking-wide text-ash">點擊或將滑鼠移上可觸發動態效果</p>
+        </div>
+        </div>
+      </div>
+      <div>
+        <p className="text-center font-mono text-[11px] tracking-[0.16em] text-ash">立繪編輯</p>
+        <div className="roster-slot mt-2">
+          <IdCard
+            mode="edit"
+            fileNo={fileNo}
+            name={name}
+            faction={faction}
+            department={department}
+            avatarUrl={avatarUrl}
+            portraitNode={portraitImage}
+            sanity={sanity}
+            tags={tags}
+            frameRef={frameRef}
+            onStandPointerDown={onPointerDown}
+            onStandPointerMove={onPointerMove}
+            onStandPointerUp={() => {
+              drag.current = null
+            }}
+          />
+        </div>
+      </div>
       </div>
     </div>
   )

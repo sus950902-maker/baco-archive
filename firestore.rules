@@ -171,7 +171,7 @@ service cloud.firestore {
     }
 
     function gradeOf(score) {
-      return score > 300 ? 'Ω'
+      return score > 300 ? 'SSS'
         : score <= 20 ? 'D'
         : score <= 40 ? 'C'
         : score <= 60 ? 'B'
@@ -184,18 +184,32 @@ service cloud.firestore {
       return score < 1 ? '' : gradeOf(score);
     }
 
-    function clueBonus(clueCount, revealed) {
-      return (clueCount == 1 ? 20 : clueCount == 2 ? 10 : clueCount == 3 ? 5 : 0) * revealed;
+    function clueStep(clueCount) {
+      return clueCount == 1 ? 20 : clueCount == 2 ? 10 : clueCount == 3 ? 5 : 0;
     }
 
-    function handlingThreat(before, score, clueCount, revealed) {
+    function clueBonus(clueCount, revealed) {
+      return clueStep(clueCount) * revealed;
+    }
+
+    function handlingAdjust(charId) {
+      return get(/databases/$(database)/documents/characters/$(charId)).data.department == '醫療救援部' ? 5 : 0;
+    }
+
+    function handlingThreat(before, score, clueCount, revealed, charId) {
       let bonus = clueBonus(clueCount, revealed);
-      let total = score + bonus;
-      return total * 2 > before
+      let total = score + bonus - handlingAdjust(charId);
+      return total > 0 && total * 2 > before
         ? (before > total ? before - total : 0)
         : total * 2 < before
-          ? before + total
+          ? before + (total < 0 ? -total : total)
           : before;
+    }
+
+    function validTags() {
+      return request.resource.data.tags is list
+        && request.resource.data.tags.size() <= 3
+        && request.resource.data.tags.hasOnly(['可互動', '不可互動', '互動請私訊', '跑劇情中']);
     }
 
     function ownedCharacter(charId) {
@@ -242,13 +256,24 @@ service cloud.firestore {
         && request.resource.data.faction in ['調查員', '異常', '民眾', '議會'];
       allow update: if (hasMidClearance() && (reservedFor(charId) || fillEmptyFileNo()))
         || (hasMidClearance()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sanity', 'sanityCap', 'updatedAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sanity', 'sanityCap', 'condition', 'updatedAt'])
             && request.resource.data.sanity is int
             && request.resource.data.sanity >= 0
             && request.resource.data.sanity <= 4
             && request.resource.data.sanityCap is int
             && request.resource.data.sanityCap >= 3
             && request.resource.data.sanityCap <= 4
+            && request.resource.data.condition in ['正常', '精神崩潰', '失控']
+            && (
+              resource.data.get('condition', '正常') == '失控'
+                ? request.resource.data.sanity == 0 && request.resource.data.condition == '失控'
+                  || request.resource.data.sanity > 0 && request.resource.data.condition == '正常'
+                : request.resource.data.sanity > 0
+                  ? request.resource.data.condition == '正常'
+                  : resource.data.get('sanity', 0) > 0
+                    ? request.resource.data.condition == '精神崩潰'
+                    : request.resource.data.condition in ['精神崩潰', '失控']
+            )
             && request.resource.data.updatedAt == request.time)
         || (signedIn()
             && resource.data.status == 'unassigned'
@@ -267,6 +292,11 @@ service cloud.firestore {
             && request.resource.data.faction == resource.data.faction
             && request.resource.data.status == 'bound'
             && reservedFor(charId)
+            && validTags()
+            && (
+              resource.data.get('condition', '正常') != '失控'
+              || (request.resource.data.get('sanity', 0) == 0 && request.resource.data.get('condition', '正常') == '失控')
+            )
             && ((!editQuotaOn() && keepsEditQuota()) || (editQuotaOn() && quotaStep())));
       allow delete: if hasMidClearance();
     }
@@ -376,7 +406,7 @@ service cloud.firestore {
     match /incidents/{id} {
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['title', 'text', 'authorUid', 'authorCharacterId', 'authorName', 'victims', 'clues', 'point', 'media', 'revealed', 'status', 'threat', 'initialThreat', 'grade', 'handlings', 'pendingHandling', 'parserId', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['title', 'text', 'authorUid', 'authorCharacterId', 'authorName', 'victims', 'clues', 'point', 'media', 'revealed', 'status', 'threat', 'initialThreat', 'grade', 'handlings', 'pendingHandling', 'parserId', 'parses', 'createdAt', 'updatedAt'])
         && request.resource.data.media is map
         && request.resource.data.media.keys().hasOnly(['url', 'items'])
         && request.resource.data.media.url is string
@@ -423,6 +453,8 @@ service cloud.firestore {
         && request.resource.data.handlings.size() == 0
         && request.resource.data.pendingHandling == null
         && request.resource.data.parserId == ''
+        && request.resource.data.parses is list
+        && request.resource.data.parses.size() == 0
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if signedIn() && request.resource.data.updatedAt == request.time && (
@@ -442,7 +474,19 @@ service cloud.firestore {
           && ownedCharacter(request.resource.data.parserId)
           && get(/databases/$(database)/documents/characters/$(request.resource.data.parserId)).data.faction in ['調查員', '議會']
           && get(/databases/$(database)/documents/characters/$(request.resource.data.parserId)).data.department == '情報監測部'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revealed', 'parserId', 'updatedAt']))
+          && request.resource.data.parses is list
+          && request.resource.data.parses.size() == (resource.data.keys().hasAny(['parses']) ? resource.data.parses.size() + 1 : 1)
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].keys().hasOnly(['characterId', 'name', 'faction', 'bonus', 'at'])
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].characterId == request.resource.data.parserId
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].name is string
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].name.size() > 0
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].name.size() <= 80
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].faction == get(/databases/$(database)/documents/characters/$(request.resource.data.parserId)).data.faction
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].bonus == clueStep(resource.data.clues.size())
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].at is timestamp
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].at >= request.time - duration.value(2, 'm')
+          && request.resource.data.parses[request.resource.data.parses.size() - 1].at <= request.time + duration.value(2, 'm')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revealed', 'parserId', 'parses', 'updatedAt']))
         || (resource.data.status == 'active'
           && request.resource.data.status == 'active'
           && resource.data.pendingHandling == null
@@ -451,6 +495,21 @@ service cloud.firestore {
           && request.resource.data.pendingHandling.text is string
           && request.resource.data.pendingHandling.text.size() > 0
           && request.resource.data.pendingHandling.text.size() <= 300
+          && request.resource.data.pendingHandling.image is map
+          && request.resource.data.pendingHandling.image.keys().hasOnly(['url', 'items'])
+          && request.resource.data.pendingHandling.image.url is string
+          && request.resource.data.pendingHandling.image.url.size() >= 12
+          && request.resource.data.pendingHandling.image.url.size() <= 500
+          && request.resource.data.pendingHandling.image.url.matches('^https://.+$')
+          && request.resource.data.pendingHandling.image.items is list
+          && request.resource.data.pendingHandling.image.items.size() == 1
+          && request.resource.data.pendingHandling.image.items[0].keys().hasOnly(['src', 'name', 'kind'])
+          && request.resource.data.pendingHandling.image.items[0].kind in ['image', 'drive']
+          && request.resource.data.pendingHandling.image.items[0].src is string
+          && request.resource.data.pendingHandling.image.items[0].src.matches('^https://.+$')
+          && request.resource.data.pendingHandling.at is timestamp
+          && request.resource.data.pendingHandling.at >= request.time - duration.value(2, 'm')
+          && request.resource.data.pendingHandling.at <= request.time + duration.value(2, 'm')
           && ownedCharacter(request.resource.data.pendingHandling.characterId)
           && get(/databases/$(database)/documents/characters/$(request.resource.data.pendingHandling.characterId)).data.faction in ['調查員', '議會']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingHandling', 'updatedAt']))
@@ -464,7 +523,7 @@ service cloud.firestore {
           && request.resource.data.handlings[request.resource.data.handlings.size() - 1].score >= 0
           && request.resource.data.handlings[request.resource.data.handlings.size() - 1].score <= 999
           && request.resource.data.handlings[request.resource.data.handlings.size() - 1].characterId == resource.data.pendingHandling.characterId
-          && request.resource.data.threat == handlingThreat(resource.data.threat, request.resource.data.handlings[request.resource.data.handlings.size() - 1].score, resource.data.clues.size(), resource.data.revealed)
+          && request.resource.data.threat == handlingThreat(resource.data.threat, request.resource.data.handlings[request.resource.data.handlings.size() - 1].score, resource.data.clues.size(), resource.data.revealed, resource.data.pendingHandling.characterId)
           && request.resource.data.status == (request.resource.data.threat == 0 ? 'resolved' : 'active')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingHandling', 'handlings', 'threat', 'status', 'updatedAt']))
         || (hasMidClearance()

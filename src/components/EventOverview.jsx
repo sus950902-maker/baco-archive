@@ -6,7 +6,7 @@ import GradeMark from "./GradeMark"
 import EventDetail from "./EventDetail"
 import IncidentCover from "./IncidentCover"
 
-const GRADES = ["D", "C", "B", "A", "S", "SS", "Ω"]
+const GRADES = ["D", "C", "B", "A", "S", "SS", "SSS"]
 
 function readIncident(id, data) {
   return {
@@ -47,7 +47,7 @@ function EventCard({ incident, onOpen }) {
       }}
       className="cursor-pointer overflow-hidden border border-white/15 bg-black transition-colors hover:border-white"
     >
-      <IncidentCover media={incident.media} />
+      <IncidentCover media={incident.media} play={false} />
       <div className="p-4">
         <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">
           {statusLabel(incident.status)}

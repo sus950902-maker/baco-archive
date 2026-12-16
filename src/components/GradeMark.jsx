@@ -1,4 +1,5 @@
 export default function GradeMark({ grade, missing = "未分級" }) {
   if (!grade) return missing
-  return `${grade === "塗黑" ? "Ω" : grade} 級`
+  const letter = grade === "塗黑" || grade === "Ω" ? "SSS" : grade
+  return `${letter} 級`
 }

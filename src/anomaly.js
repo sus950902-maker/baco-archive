@@ -1,7 +1,7 @@
 export function threatGrade(score) {
   const value = Number(score)
   if (!Number.isFinite(value) || value < 1) return ""
-  if (value > 300) return "Ω"
+  if (value > 300) return "SSS"
   if (value <= 20) return "D"
   if (value <= 40) return "C"
   if (value <= 60) return "B"
@@ -18,11 +18,18 @@ export function sanityCost(score) {
   return 3
 }
 
+export function intelStep(clueCount) {
+  const count = Number(clueCount) || 0
+  if (count === 1) return 20
+  if (count === 2) return 10
+  if (count === 3) return 5
+  return 0
+}
+
 export function intelBonus(clueCount, revealed) {
   const count = Number(clueCount) || 0
   const found = Math.max(0, Math.min(Number(revealed) || 0, count))
-  const per = count === 1 ? 20 : count === 2 ? 10 : count === 3 ? 5 : 0
-  return per * found
+  return intelStep(count) * found
 }
 
 export function threatRadius(threat) {
@@ -40,15 +47,20 @@ export function threatFill(threat) {
   return `rgba(${red}, ${rest}, ${rest}, ${alpha})`
 }
 
-export function settleHandling(threat, score, bonus) {
+export function handlingPenalty(department) {
+  return department === "醫療救援部" ? -5 : 0
+}
+
+export function settleHandling(threat, score, bonus, penalty = 0) {
   const current = Math.max(0, Number(threat) || 0)
-  const total = Math.max(0, Number(score) || 0) + Math.max(0, Number(bonus) || 0)
-  if (total * 2 > current) {
+  const total = Math.max(0, Number(score) || 0) + Math.max(0, Number(bonus) || 0) + (Number(penalty) || 0)
+  if (total > 0 && total * 2 > current) {
     const threatAfter = Math.max(0, current - total)
     return { total, outcome: "success", threatAfter, resolved: threatAfter === 0 }
   }
   if (total * 2 < current) {
-    return { total, outcome: "failure", threatAfter: current + total, resolved: false }
+    const rise = total < 0 ? -total : total
+    return { total, outcome: "failure", threatAfter: current + rise, resolved: false }
   }
   return { total, outcome: "tie", threatAfter: current, resolved: false }
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore"
 import { reserveCharacterWrite } from "../accountWrite"
 import { markRosterDirty } from "../boundRoster"
-import { assignFileNumbers, departmentOptions, FACTION_COLOR, factionHasDepartment, factionLabel, publishCharacterAnnouncement, sanityStat } from "../characters"
+import { assignFileNumbers, CHARACTER_TAGS, characterTags, departmentOptions, FACTION_COLOR, factionHasDepartment, NUMBERED_FACTIONS, publishCharacterAnnouncement, sanityStat } from "../characters"
 import { db } from "../firebase"
 import { subscribeSiteControls, taipeiDay } from "../siteControls"
 import { deleteStoredImage, publicIdFromUrl, uploadImage } from "../media"
@@ -22,6 +22,7 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
     return character.faction === "調查員" || character.faction === "議會" ? options[0] : options[options.length - 1]
   })
   const [bio, setBio] = useState(character.bio || "")
+  const [tags, setTags] = useState(() => characterTags(character.tags))
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
   const [error, setError] = useState("")
@@ -39,13 +40,15 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
   })
   const bioSeeded = useRef(!slim)
   const quotaOn = editQuota && !staff
+  const tagsSeeded = useRef(false)
   const quotaBlocked = quotaOn && editCount >= 5 && editDay === taipeiDay()
-  const sanity = sanityStat({ faction, department })
+  const departmentChanged = hasDepartment && department !== (character.department || "")
+  const sanity = sanityStat(departmentChanged ? { faction, department } : { ...character, faction, department })
 
   useEffect(() => subscribeSiteControls((controls) => setEditQuota(controls.editQuota)), [])
 
   useEffect(() => {
-    if (faction === "調查員" || faction === "異常") assignFileNumbers(faction).catch(() => {})
+    if (NUMBERED_FACTIONS.includes(faction)) assignFileNumbers(faction).catch(() => {})
     return onSnapshot(doc(db, "characters", character.id), (snap) => {
       const data = snap.exists() ? snap.data() : {}
       setFileNo(data.fileNo || "")
@@ -54,6 +57,10 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
       if (!bioSeeded.current) {
         bioSeeded.current = true
         setBio((current) => current || data.bio || "")
+      }
+      if (!tagsSeeded.current) {
+        tagsSeeded.current = true
+        setTags(characterTags(data.tags))
       }
       storedRef.current = {
         ready: true,
@@ -87,6 +94,7 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
         name: nextName,
         bio: bio.trim(),
         updatedAt: serverTimestamp(),
+        tags,
       }
       if (hasDepartment) patch.department = department
       if (avatarFile) {
@@ -162,7 +170,7 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
         </p>
         <h2 className="mt-2 text-2xl font-medium sm:text-3xl">編輯角色卡</h2>
       </div>
-      <form onSubmit={save} className="panel hud-corner grid min-w-0 max-w-full gap-4 p-5 sm:p-6">
+      <form onSubmit={save} className="panel editor-sheet hud-corner grid min-w-0 max-w-full gap-4 p-5 sm:p-6">
         <div className="grid items-end gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
           <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
             角色名稱
@@ -186,6 +194,25 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
             </select>
           </label>
         )}
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.16em] text-ash">詞條　最多 3 條</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {CHARACTER_TAGS.map((item) => {
+              const picked = tags.includes(item)
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  disabled={busy || (!picked && tags.length >= 3)}
+                  onClick={() => setTags((current) => picked ? current.filter((entry) => entry !== item) : [...current, item])}
+                  className={`rounded-full border px-3 py-1 font-mono text-[11px] disabled:opacity-40 ${picked ? (item === "不可互動" ? "border-[#a81010] bg-[#a81010] text-white" : "border-black bg-black text-white") : "border-black/25 text-ash hover:border-black hover:text-ink"}`}
+                >
+                  {item}
+                </button>
+              )
+            })}
+          </div>
+        </div>
         <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
           角色簡介
           <textarea value={bio} maxLength={600} disabled={busy} onChange={(event) => setBio(event.target.value)} className={`${fieldClass} min-h-24`} />
@@ -198,31 +225,15 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
           existingUrl={character.portraitUrl}
           ratio={{ x: character.portraitX, y: character.portraitY }}
           scale={character.portraitScale}
+          fileNo={fileNo}
+          avatarUrl={character.avatarUrl}
+          name={name.trim() || "未命名"}
+          faction={faction}
+          department={hasDepartment ? department : ""}
+          sanity={sanity}
+          tags={tags}
           disabled={busy}
-        >
-          {character.avatarUrl ? (
-            <img src={character.avatarUrl} alt="" className="aspect-[7/9] w-16 shrink-0 object-cover max-sm:w-[clamp(2.25rem,20cqw,4rem)]" />
-          ) : (
-            <span className="flex aspect-[7/9] w-16 shrink-0 items-center justify-center bg-black font-mono text-xs text-white max-sm:w-[clamp(2.25rem,20cqw,4rem)]">
-              {(name || character.name || "?").slice(0, 1)}
-            </span>
-          )}
-          <span className="min-w-0">
-            <span className="block truncate text-base font-medium">{name.trim() || "未命名"}</span>
-            <span className="mt-1 block truncate font-mono text-[11px] tracking-wide" style={{ color: FACTION_COLOR[faction] || "#5c5854" }}>
-              {factionLabel({ faction, fileNo })}
-            </span>
-            <span className={`mt-1 block truncate font-mono text-[11px] text-ash ${hasDepartment ? "" : "invisible"}`} aria-hidden={hasDepartment ? undefined : true}>
-              {hasDepartment ? department : "無 / 民間"}
-            </span>
-            {sanity && (
-              <span className="mt-1 block truncate font-mono text-[11px] text-ash">
-                理智：{sanity.value}／{sanity.cap}
-              </span>
-            )}
-            <span className="mt-2 block truncate font-mono text-[10px] tracking-[0.14em] text-ash">UID：{character.uid}</span>
-          </span>
-        </PortraitField>
+        />
         {quotaOn && (
           <p className="text-center font-mono text-[11px] tracking-wide text-ash">
             {editCount < 5 ? `剩餘修改 ${5 - editCount} 次` : quotaBlocked ? "今日的修改次數已用完" : "今日可修改 1 次"}

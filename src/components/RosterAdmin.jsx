@@ -1,10 +1,42 @@
 import { useEffect, useRef, useState } from "react"
 import { collection, doc, onSnapshot, serverTimestamp, updateDoc } from "firebase/firestore"
 import { markRosterDirty } from "../boundRoster"
-import { assignFileNumbers, FACTION_COLOR, FACTIONS, issueBindCode, publicCharacter, removeCharacter } from "../characters"
+import { assignFileNumbers, FACTION_COLOR, FACTIONS, isInvestigatorFaction, issueBindCode, NUMBERED_FACTIONS, publicCharacter, removeCharacter, sanityStat, stepSanity } from "../characters"
 import { db } from "../firebase"
 import { deleteStoredImage, publicIdFromUrl } from "../media"
 import { subscribeSiteControls, taipeiDay, writeSiteControls } from "../siteControls"
+
+function SanityField({ record, busy, onAdjust }) {
+  const sanity = sanityStat(record)
+  if (!sanity) return <span className="font-mono text-[11px] text-ash">——</span>
+  const locked = sanity.condition === "失控"
+  return (
+    <span className="flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-label="減少理智"
+        disabled={busy || locked}
+        onClick={() => onAdjust(record, -1)}
+        className="border border-black/20 px-2 py-1.5 font-mono text-[11px] text-ink hover:border-black disabled:opacity-40"
+      >
+        [ − ]
+      </button>
+      <span className="font-mono text-[11px] tracking-[0.08em] text-ink">
+        {`${sanity.value} / ${sanity.cap}`}
+        {sanity.condition !== "正常" && <span className="ml-2 text-ash">{sanity.condition}</span>}
+      </span>
+      <button
+        type="button"
+        aria-label="增加理智"
+        disabled={busy || sanity.value >= sanity.cap}
+        onClick={() => onAdjust(record, 1)}
+        className="border border-black/20 px-2 py-1.5 font-mono text-[11px] text-ink hover:border-black disabled:opacity-40"
+      >
+        [ ＋ ]
+      </button>
+    </span>
+  )
+}
 
 function touchPatch(account) {
   const today = taipeiDay()
@@ -26,6 +58,7 @@ export default function RosterAdmin({ staff, role, ready, onNotice }) {
   const [controls, setControls] = useState({ rosterSnapshot: false, editQuota: false })
   const [controlBusy, setControlBusy] = useState(false)
   const [controlsOpen, setControlsOpen] = useState(true)
+  const [sanityBusy, setSanityBusy] = useState("")
 
   useEffect(() => {
     if (!ready || staff) return undefined
@@ -137,6 +170,25 @@ export default function RosterAdmin({ staff, role, ready, onNotice }) {
     }
   }
 
+  async function adjustSanity(record, delta) {
+    const next = stepSanity(record, delta, true)
+    if (!next || sanityBusy) return
+    setSanityBusy(record.id)
+    try {
+      await updateDoc(doc(db, "characters", record.id), {
+        sanity: next.value,
+        sanityCap: next.cap,
+        condition: next.condition,
+        updatedAt: serverTimestamp(),
+      })
+      markRosterDirty()
+    } catch (sanityError) {
+      onNotice({ code: "SANITY // DENIED", message: sanityError.message || "理智寫入失敗" })
+    } finally {
+      setSanityBusy("")
+    }
+  }
+
   async function copyCode(code) {
     try {
       await navigator.clipboard.writeText(code)
@@ -189,6 +241,7 @@ export default function RosterAdmin({ staff, role, ready, onNotice }) {
   const highAccounts = accounts.filter((account) => account.role === "admin")
   const midAccounts = accounts.filter((account) => account.role === "moderator")
   const counts = Object.fromEntries(FACTIONS.map((item) => [item, records.filter((record) => record.faction === item).length]))
+  const showSanity = isInvestigatorFaction(faction)
   const visible = records.filter((record) => record.faction === faction).sort((left, right) => {
     const leftNo = Number(left.fileNo)
     const rightNo = Number(right.fileNo)
@@ -324,7 +377,7 @@ export default function RosterAdmin({ staff, role, ready, onNotice }) {
         ) : (
           <ul className="mt-4 divide-y divide-black/10 overflow-x-auto">
             {visible.map((record) => (
-              <li key={record.id} className="grid min-w-[56rem] grid-cols-[9rem_5rem_3.5rem_4.5rem_minmax(6rem,1fr)_minmax(6rem,1fr)_auto] items-center gap-x-4 py-3">
+              <li key={record.id} className={`grid items-center gap-x-4 py-3 ${showSanity ? "min-w-[72rem] grid-cols-[9rem_5rem_3.5rem_4.5rem_minmax(6rem,1fr)_minmax(6rem,1fr)_17rem_auto]" : "min-w-[56rem] grid-cols-[9rem_5rem_3.5rem_4.5rem_minmax(6rem,1fr)_minmax(6rem,1fr)_auto]"}`}>
                 <span className="font-mono text-sm tracking-[0.16em]">{record.bindCode || "——"}</span>
                 <span className="font-mono text-[11px] tracking-[0.14em]" style={{ color: FACTION_COLOR[record.faction] || "#5c5854" }}>
                   {record.faction}
@@ -335,6 +388,13 @@ export default function RosterAdmin({ staff, role, ready, onNotice }) {
                 </span>
                 <span className="truncate text-sm text-ash">{record.name && record.name !== "未命名" ? record.name : ""}</span>
                 <span className="truncate text-sm">{record.status === "bound" ? accountNames.get(record.ownerUid) || record.ownerName || "" : ""}</span>
+                {showSanity && (
+                  <SanityField
+                    record={record}
+                    busy={sanityBusy === record.id}
+                    onAdjust={adjustSanity}
+                  />
+                )}
                 <span className="flex gap-2">
                   {record.bindCode && (
                     <button type="button" onClick={() => copyCode(record.bindCode)} className="border border-black/20 px-2 py-1.5 font-mono text-[11px] text-ink hover:border-alert hover:text-alert">

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react"
-import { collection, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore"
-import { intelBonus, sanityCost, settleHandling, threatGrade } from "../anomaly"
+import { collection, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch } from "firebase/firestore"
+import { handlingPenalty, intelBonus, sanityCost, settleHandling, threatGrade } from "../anomaly"
 import { readMedia } from "../cloudMedia"
+import IncidentCover from "./IncidentCover"
 import IncidentMedia from "./IncidentMedia"
 import GradeMark from "./GradeMark"
 import { markRosterDirty } from "../boundRoster"
-import { publicCharacter, sanityStat } from "../characters"
+import { applySanityCost, publicCharacter } from "../characters"
 import { db } from "../firebase"
 
 const fieldClass = "mt-2 w-full border border-black/20 bg-white px-3 py-2 text-sm text-black outline-none focus:border-alert"
@@ -101,38 +102,46 @@ export default function ReviewDesk({ staff, ready, onNotice }) {
       const characterSnap = await getDoc(doc(db, "characters", handling.characterId))
       if (!characterSnap.exists()) throw new Error("找不到處理此事件的調查員")
       const record = publicCharacter(characterSnap.id, characterSnap.data())
-      const sanity = sanityStat(record)
       const cost = sanityCost(incident.initialThreat || incident.threat)
-      if (!sanity || sanity.value < cost) throw new Error("該調查員的理智不足")
+      const sanity = applySanityCost(record, cost)
+      if (!sanity) throw new Error("該調查員的理智不足")
       const bonus = intelBonus(incident.clues.length, incident.revealed)
-      const result = settleHandling(incident.threat, score, bonus)
+      const penalty = handlingPenalty(record.department)
+      const result = settleHandling(incident.threat, score, bonus, penalty)
       const batch = writeBatch(db)
       batch.update(doc(db, "incidents", incident.id), {
         pendingHandling: null,
         handlings: [...incident.handlings, {
           characterId: handling.characterId,
           name: handling.name || "未命名",
+          faction: handling.faction || "",
           department: handling.department || "",
+          text: handling.text || "",
+          ...(handling.image ? { image: handling.image } : {}),
           score,
           bonus,
+          penalty,
           total: result.total,
           outcome: result.outcome,
           threatAfter: result.threatAfter,
           cost,
+          at: handling.at || Timestamp.now(),
         }],
         threat: result.threatAfter,
         status: result.resolved ? "resolved" : "active",
         updatedAt: serverTimestamp(),
       })
       batch.update(doc(db, "characters", handling.characterId), {
-        sanity: sanity.value - cost,
+        sanity: sanity.value,
         sanityCap: sanity.cap,
+        condition: sanity.condition,
         updatedAt: serverTimestamp(),
       })
       await batch.commit()
       markRosterDirty()
       const verdict = result.outcome === "success" ? "處理成功" : result.outcome === "failure" ? "處理失敗" : "處理持平"
-      onNotice?.({ code: "INCIDENT // SETTLED", message: `${verdict}。威脅 ${result.threatAfter}。理智 -${cost}。` })
+      const stateNote = sanity.condition === "正常" ? "" : `${sanity.condition}。`
+      onNotice?.({ code: "INCIDENT // SETTLED", message: `${verdict}。威脅 ${result.threatAfter}。理智 -${cost}。${stateNote}` })
     } catch (settleError) {
       setError(settleError.message || "結算失敗")
     } finally {
@@ -191,7 +200,7 @@ export default function ReviewDesk({ staff, ready, onNotice }) {
                   <GradeMark grade={grade} />
                   {`　理智消耗 ${sanityCost(score)}`}
                 </> : <>
-                  1～20 D，21～40 C，41～60 B，61～80 A，81～100 S，100 以上 SS，300 以上 Ω
+                  1～20 D，21～40 C，41～60 B，61～80 A，81～100 S，100 以上 SS，300 以上 SSS
                 </>}
               </p>
               {error && <p className="mt-3 font-mono text-[11px] text-alert">{error}</p>}
@@ -201,14 +210,15 @@ export default function ReviewDesk({ staff, ready, onNotice }) {
         })}
         {scoring.map((incident) => {
           const bonus = intelBonus(incident.clues.length, incident.revealed)
+          const penalty = handlingPenalty(incident.pendingHandling?.department)
           const raw = forces[incident.id]
           const force = Number(raw)
-          const result = raw !== undefined && String(raw).trim() !== "" && Number.isInteger(force) && force >= 0 ? settleHandling(incident.threat, force, bonus) : null
+          const result = raw !== undefined && String(raw).trim() !== "" && Number.isInteger(force) && force >= 0 ? settleHandling(incident.threat, force, bonus, penalty) : null
           return (
             <article key={incident.id} className="panel hud-corner p-5 sm:p-6">
-              <p className="font-mono text-[11px] tracking-[0.16em] text-ash">待評處理力度　當前威脅 {incident.threat}　情報加成 +{bonus}</p>
+              <p className="font-mono text-[11px] tracking-[0.16em] text-ash">待評處理力度　當前威脅 {incident.threat}　情報加成 +{bonus}{penalty ? `　醫療救援 ${penalty}` : ""}</p>
               <h3 className="mt-2 text-lg font-medium">{incident.title}</h3>
-              <IncidentMedia media={incident.media} />
+              {incident.pendingHandling.image && <div className="mt-3"><IncidentCover media={incident.pendingHandling.image} fit /></div>}
               <p className="mt-2 text-sm leading-7">{incident.pendingHandling.text}</p>
               <p className="mt-2 font-mono text-[11px] text-ash">{incident.pendingHandling.name}</p>
               <label className="mt-3 block font-mono text-[11px] tracking-[0.16em] text-ash">

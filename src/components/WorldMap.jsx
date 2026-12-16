@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore"
-import { threatFill, threatRadius } from "../anomaly"
+import { intelBonus, intelStep, threatFill, threatRadius } from "../anomaly"
 import { FACTION_COLOR } from "../characters"
 import { readMedia } from "../cloudMedia"
 import { db } from "../firebase"
@@ -142,6 +143,7 @@ function readMark(id, data) {
     handlings: Array.isArray(data.handlings) ? data.handlings : [],
     pendingHandling: data.pendingHandling || null,
     parserId: data.parserId || "",
+    parses: Array.isArray(data.parses) ? data.parses : [],
     clues: Array.isArray(data.clues) ? data.clues : [],
     revealed: Number(data.revealed) || 0,
     media: readMedia(data),
@@ -149,7 +151,7 @@ function readMark(id, data) {
   }
 }
 
-const GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4, SS: 5, "Ω": 6, "塗黑": 6 }
+const GRADE_RANK = { D: 0, C: 1, B: 2, A: 3, S: 4, SS: 5, SSS: 6, "Ω": 6, "塗黑": 6 }
 
 function gradeLetter(grade) {
   if (!grade) return "—"
@@ -158,8 +160,9 @@ function gradeLetter(grade) {
 
 function gradeTone(grade) {
   const t = (GRADE_RANK[grade] ?? 0) / 6
-  const rest = Math.round(255 - t * 239)
-  return `rgb(255, ${rest}, ${rest})`
+  const red = Math.round(26 + t * 194)
+  const rest = Math.round(26 + t * 12)
+  return `rgb(${red}, ${rest}, ${rest})`
 }
 
 function castGroups(mark) {
@@ -520,9 +523,61 @@ function CastFace({ person, face, onHover }) {
   )
 }
 
-function FocusDossier({ mark }) {
+function recordClock(at) {
+  const date = typeof at?.toDate === "function" ? at.toDate() : typeof at === "number" ? new Date(at) : null
+  if (!date || Number.isNaN(date.getTime())) return ""
+  const pad = (value) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function parseLog(mark) {
+  const step = intelStep(mark.clues.length)
+  const stored = Array.isArray(mark.parses) ? mark.parses : []
+  const missing = Math.max(0, mark.revealed - stored.length)
+  const earlier = Array.from({ length: missing }, () => ({
+    characterId: stored.length ? "" : mark.parserId,
+    name: "",
+    faction: "",
+    bonus: step,
+  }))
+  return [...earlier, ...stored]
+}
+
+function FocusDossier({ mark, canHandle = false }) {
   const scroller = useRef(null)
   const drag = useRef(null)
+  const [people, setPeople] = useState({})
+  const parses = parseLog(mark)
+  const factionKey = [...parses.map((item) => item.characterId), ...mark.handlings.map((item) => item.characterId), mark.pendingHandling?.characterId].filter(Boolean).join(",")
+
+  useEffect(() => {
+    const ids = [...new Set(factionKey.split(",").filter(Boolean))]
+    if (!ids.length) return undefined
+    let cancel = false
+    Promise.all(ids.map(async (id) => {
+      try {
+        const snap = await getDoc(doc(db, "characters", id))
+        if (!snap.exists()) return [id, null]
+        const data = snap.data()
+        return [id, { faction: data.faction || "", name: data.name || "" }]
+      } catch {
+        return [id, null]
+      }
+    })).then((entries) => {
+      if (!cancel) setPeople(Object.fromEntries(entries))
+    })
+    return () => {
+      cancel = true
+    }
+  }, [factionKey])
+
+  function personOf(item) {
+    const known = people[item?.characterId] || {}
+    return {
+      faction: item?.faction || known.faction || "",
+      name: item?.name || known.name || "",
+    }
+  }
 
   function onPointerDown(event) {
     if (event.button !== 0) return
@@ -544,7 +599,7 @@ function FocusDossier({ mark }) {
     if (drag.current?.id === event.pointerId) drag.current = null
   }
 
-  return (
+  return createPortal(
     <aside
       ref={scroller}
       onPointerDown={onPointerDown}
@@ -552,43 +607,113 @@ function FocusDossier({ mark }) {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onWheel={(event) => event.stopPropagation()}
-      className="map-dossier pointer-events-auto fixed z-20 flex w-[min(38rem,calc(100vw-1.5rem))] cursor-grab touch-pan-y flex-col overflow-y-auto overscroll-contain border border-white/25 bg-[#111318]/45 p-3 text-white backdrop-blur-xl active:cursor-grabbing sm:w-[min(42rem,60vw)] sm:p-4"
+      className="map-dossier pointer-events-auto fixed z-[32] flex w-[min(38rem,calc(100vw-1.5rem))] cursor-grab touch-pan-y flex-col overflow-y-auto overscroll-contain border border-[#1a1a1a] bg-[#f2f2f2] text-[#1a1a1a] shadow-[0_18px_40px_rgba(0,0,0,0.38)] active:cursor-grabbing sm:w-[min(42rem,60vw)]"
       style={{ top: "calc(var(--header-h, 6.5rem) + 0.75rem)", bottom: "5.5rem", right: "18%" }}
     >
-      {mark.media?.items?.length > 0 && <IncidentCover media={mark.media} fit frameClass="mx-auto h-[28rem] w-[38rem] max-w-full shrink-0" />}
-      <div className="mt-4 flex items-start gap-6">
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">事件名稱</p>
-          <h2 className="mt-2 text-lg font-medium text-white">{mark.title}</h2>
-          <p className="mt-3 font-mono text-[11px] tracking-[0.16em] text-white/70">分數　{mark.threat}</p>
-          {mark.authorName && <p className="mt-2 font-mono text-[11px] tracking-wide text-white/70">{mark.authorName}</p>}
-          <p className="mt-5 font-mono text-[11px] tracking-[0.16em] text-white/70">事件介紹</p>
-          <p className="mt-2 text-sm leading-7 whitespace-pre-wrap">{mark.text}</p>
-          {mark.clues.length > 0 && (
-            <div className="mt-5">
-              <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">隱藏信息</p>
-              <ul className="mt-3 grid gap-2">
-                {mark.clues.map((clue, index) => (
-                  <li key={index}>
-                    {index < mark.revealed ? (
-                      <p className="text-sm leading-7 whitespace-pre-wrap">{clue}</p>
-                    ) : (
-                      <span className="block h-4 bg-black" aria-label="未解析" />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-        <div className="shrink-0 text-right">
-          <p className="font-mono text-[11px] tracking-[0.16em] text-white/70">級別</p>
-          <p className="mt-2 text-7xl leading-none font-black tracking-tight whitespace-nowrap" style={{ color: gradeTone(mark.grade) }}>
-            {gradeLetter(mark.grade)}
-          </p>
-        </div>
+      <div className="sticky top-0 z-30 flex items-center justify-between bg-black px-4 py-2 text-white">
+        <p className="font-mono text-[11px] tracking-[0.18em]">INCIDENT FILE // 事件檔案</p>
+        <p className="font-mono text-[11px] tracking-[0.16em]">級別 {gradeLetter(mark.grade)}</p>
       </div>
-    </aside>
+      <div className="px-4 py-4">
+        {mark.media?.items?.length > 0 && (
+          <div className="bg-white p-2.5 shadow-[0_8px_16px_rgba(0,0,0,0.14)]">
+            <IncidentCover media={mark.media} fit frameClass="h-[24rem] w-full shrink-0" />
+          </div>
+        )}
+        <div className="mt-10 flex items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">事件名稱</p>
+            <h2 className="mt-1 border-b border-[#1a1a1a] pb-1 text-lg font-medium" style={{ color: "#1a1a1a" }}>{mark.title}</h2>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div>
+                <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">威脅程度</p>
+                <p className="mt-1 border-b border-[#1a1a1a] pb-1 font-mono text-sm">{mark.threat}</p>
+              </div>
+              <div>
+                <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">災害源</p>
+                <p className="mt-1 truncate border-b border-[#1a1a1a] pb-1 text-sm">{mark.authorName || "未命名"}</p>
+              </div>
+            </div>
+            <p className="mt-4 font-mono text-[10px] tracking-[0.16em] text-[#737373]">事件介紹</p>
+            <p className="mt-1 min-h-16 border border-[#1a1a1a]/15 bg-white/70 px-2 py-1.5 text-sm leading-7 whitespace-pre-wrap">{mark.text}</p>
+            <div className="mt-3 border border-[#1a1a1a]/15 bg-white/70 px-2 py-2">
+              {parses.map((item, index) => {
+                const person = personOf(item)
+                return (
+                  <div key={`parse-${index}`} className={index > 0 ? "mt-2" : ""}>
+                    <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
+                      <span style={{ color: FACTION_COLOR[person.faction] || "#1a1a1a" }}>{[person.faction, person.name || "未命名"].filter(Boolean).join(" ")}</span>
+                      <span>　探查到了關鍵信息，處理難度降低，針對該異常處理行動+{item.bonus ?? intelStep(mark.clues.length)}分{recordClock(item.at) ? `　${recordClock(item.at)}` : ""}</span>
+                    </p>
+                  </div>
+                )
+              })}
+              {mark.handlings.map((item, index) => {
+                const after = Number(item.threatAfter)
+                const total = Number(item.total) || 0
+                const before = item.outcome === "success" ? after + total : item.outcome === "failure" ? Math.max(0, after - total) : after
+                const direction = before > after ? "降低" : before < after ? "提升" : "維持"
+                const outcome = item.outcome === "success" ? "處理成功" : item.outcome === "failure" ? "處理失敗" : "處理持平"
+                return (
+                <div key={index} className={parses.length || index > 0 ? "mt-2" : ""}>
+                  <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
+                    <span style={{ color: FACTION_COLOR[personOf(item).faction] || "#1a1a1a" }}>{[personOf(item).faction, personOf(item).name || item.name || "未命名"].filter(Boolean).join(" ")}</span>
+                    <span>　</span>
+                    <span style={{ color: item.outcome === "success" ? "#16a34a" : item.outcome === "failure" ? "#dc2626" : "#737373" }}>{outcome}</span>
+                    <span>　事件威脅程度{direction} {before} -&gt; {after}{recordClock(item.at) ? `　${recordClock(item.at)}` : ""}</span>
+                  </p>
+                  {item.text && <p className="mt-1 text-sm leading-7 whitespace-pre-wrap">{item.text}</p>}
+                  {item.image?.items?.length > 0 && <div className="mt-2"><IncidentCover media={item.image} fit /></div>}
+                </div>
+                )
+              })}
+              {mark.pendingHandling && (
+                <div className={parses.length || mark.handlings.length ? "mt-2" : ""}>
+                  <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
+                    <span style={{ color: FACTION_COLOR[personOf(mark.pendingHandling).faction] || "#1a1a1a" }}>{[personOf(mark.pendingHandling).faction, personOf(mark.pendingHandling).name || mark.pendingHandling.name || "未命名"].filter(Boolean).join(" ")}</span>
+                    <span>　等待評分{recordClock(mark.pendingHandling.at) ? `　${recordClock(mark.pendingHandling.at)}` : ""}</span>
+                  </p>
+                  {mark.pendingHandling.text && <p className="mt-1 text-sm leading-7 whitespace-pre-wrap">{mark.pendingHandling.text}</p>}
+                  {mark.pendingHandling.image?.items?.length > 0 && <div className="mt-2"><IncidentCover media={mark.pendingHandling.image} fit /></div>}
+                </div>
+              )}
+              {!parses.length && !mark.handlings.length && !mark.pendingHandling && <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">尚無處理</p>}
+            </div>
+            {mark.clues.length > 0 && (
+              <div className="mt-4">
+                <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">異常信息　目前解析進度{mark.revealed}/{mark.clues.length}　異常處理加成狀態：+{intelBonus(mark.clues.length, mark.revealed)}分</p>
+                <ul className="mt-2 grid gap-2">
+                  {mark.clues.map((clue, index) => (
+                    <li key={index}>
+                      {index < mark.revealed ? (
+                        <p className="border-b border-dashed border-[#1a1a1a]/40 pb-1 text-sm leading-7 whitespace-pre-wrap">{clue}</p>
+                      ) : (
+                        <span className="relative inline-block max-w-full select-none text-sm leading-7" aria-label="未解析">
+                          <span className="invisible whitespace-pre-wrap" aria-hidden="true">{clue}</span>
+                          <span className="absolute inset-0 bg-black" />
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+          <div className="w-24 shrink-0 border border-[#1a1a1a] bg-white px-2 py-2 text-center">
+            <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">級別</p>
+            <p className="mt-2 text-6xl leading-none font-black tracking-tight" style={{ color: gradeTone(mark.grade) }}>
+              {gradeLetter(mark.grade)}
+            </p>
+          </div>
+        </div>
+        {canHandle && (
+          <button type="button" onClick={() => { window.location.hash = `#disaster/${encodeURIComponent(mark.id)}` }} className="mx-auto mt-6 block w-fit bg-black px-4 py-2 font-mono text-xs tracking-[0.16em] text-white">
+            異常處理
+          </button>
+        )}
+      </div>
+    </aside>,
+    document.body,
   )
 }
 
@@ -628,7 +753,7 @@ function screenHome(width, height, svg) {
   return { x: -px * unit, y: -py * unit, w: unit * screenW, h: unit * screenH }
 }
 
-export default function WorldMap({ selecting = false, point = null, onPick, onLock, live = false, tips = true, light = false, clear = false, fullscreen = false, className = "mt-10 block h-auto w-full sm:mt-14" }) {
+export default function WorldMap({ selecting = false, point = null, onPick, onLock, live = false, tips = true, light = false, clear = false, fullscreen = false, canHandle = false, className = "mt-10 block h-auto w-full sm:mt-14" }) {
   const onLockRef = useRef(onLock)
   onLockRef.current = onLock
   const { width, height } = MAP_FRAME
@@ -1281,7 +1406,7 @@ export default function WorldMap({ selecting = false, point = null, onPick, onLo
         </>
       )}
       {fullscreen && dossierId && !aim && marks.some((mark) => mark.id === dossierId) && (
-        <FocusDossier key={dossierKey} mark={marks.find((mark) => mark.id === dossierId)} />
+        <FocusDossier key={dossierKey} mark={marks.find((mark) => mark.id === dossierId)} canHandle={canHandle} />
       )}
     </div>
   )

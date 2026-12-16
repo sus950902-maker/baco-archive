@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react"
+import { collection, onSnapshot } from "firebase/firestore"
 import { adoptBoundRecord, markRosterDirty, peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
+import { db } from "../firebase"
 import { primeTouch } from "../primeTouch"
-import { bindLimit, characterTitle, claimCharacter, FACTION_COLOR, factionHasDepartment, factionLabel, sanityStat } from "../characters"
-import PortraitArt from "./PortraitArt"
+import { bindLimit, claimCharacter, INVESTIGATOR_DEPARTMENTS, sanityStat } from "../characters"
+import IdCard from "./IdCard"
 
-const FILTERS = ["全部", "我的檔案", "調查員", "異常", "民眾", "議會"]
+const FILTERS = ["我的檔案", "調查員", "異常", "民眾", "議會"]
 
 function fileNoValue(record) {
   const value = Number(record.fileNo)
@@ -35,33 +37,58 @@ function byMine(left, right) {
   return byFileNo(left, right)
 }
 
-export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdit, initialFilter = "全部" }) {
+export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdit, initialFilter = "我的檔案" }) {
   const cached = peekBoundRoster()
   const [records, setRecords] = useState(cached.records)
   const [filter, setFilter] = useState(initialFilter)
+  const [departmentFilter, setDepartmentFilter] = useState("全部")
+  const [menuOpen, setMenuOpen] = useState(false)
   const [code, setCode] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [loadError, setLoadError] = useState(cached.error)
   const [entrance, setEntrance] = useState(0)
   const [search, setSearch] = useState("")
+  const [caused, setCaused] = useState({})
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+    const close = () => setMenuOpen(false)
+    window.addEventListener("pointerdown", close)
+    return () => window.removeEventListener("pointerdown", close)
+  }, [menuOpen])
 
   useEffect(() => subscribeBoundRoster((snapshot) => {
     setRecords(snapshot.records)
     setLoadError(snapshot.error)
   }), [])
 
+  useEffect(() => onSnapshot(collection(db, "incidents"), (snap) => {
+    const counts = {}
+    snap.forEach((entry) => {
+      const data = entry.data()
+      const id = data.authorCharacterId
+      if (!id) return
+      const current = counts[id] || { open: 0, resolved: 0 }
+      if (data.status === "resolved") current.resolved += 1
+      else current.open += 1
+      counts[id] = current
+    })
+    setCaused(counts)
+  }), [])
+
   const needle = search.trim().toLowerCase()
   const visible = records.filter((record) => {
-    const inFaction = filter === "我的檔案" ? Boolean(user) && record.ownerUid === user.uid : filter === "全部" || record.faction === filter
+    const inFaction = filter === "我的檔案" ? Boolean(user) && record.ownerUid === user.uid : record.faction === filter
     if (!inFaction) return false
+    if (filter === "調查員" && departmentFilter !== "全部" && record.department !== departmentFilter) return false
     if (!needle) return true
     const name = (record.name || "").toLowerCase()
     const fileNo = (record.fileNo || "").toLowerCase()
     const uid = (record.uid || "").toLowerCase()
     return name.includes(needle) || fileNo.includes(needle) || uid === needle
   })
-  const ordered = [...visible].sort(filter === "全部" || filter === "我的檔案" ? byMine : byFileNo)
+  const ordered = [...visible].sort(filter === "我的檔案" ? byMine : byFileNo)
   const ownedCount = user ? records.filter((record) => record.ownerUid === user.uid).length : 0
   const slotLimit = bindLimit(profile?.role)
   const slotsLeft = Number.isFinite(slotLimit) ? slotLimit - ownedCount : null
@@ -126,17 +153,45 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
       <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="flex gap-1 sm:contents sm:gap-2">
           {FILTERS.map((item) => (
+            <div key={item} className={item === "調查員" ? "relative min-w-0 flex-1 sm:flex-none" : "contents"}>
             <button
-              key={item}
               type="button"
+              onPointerDown={(event) => {
+                if (item === "調查員") event.stopPropagation()
+              }}
               onClick={() => {
                 setFilter(item)
+                if (item === "調查員") setMenuOpen(true)
+                else {
+                  setMenuOpen(false)
+                  setDepartmentFilter("全部")
+                }
                 setEntrance((current) => current + 1)
               }}
-              className={`min-w-0 flex-1 whitespace-nowrap border px-1 py-1.5 text-center font-mono text-[clamp(0.58rem,2.45vw,0.75rem)] tracking-wide sm:flex-none sm:px-3 sm:text-xs ${filter === item ? "border-black bg-black text-white" : "border-black/20 bg-white text-ink"}`}
+              className={`min-w-0 w-full flex-1 whitespace-nowrap border px-1 py-1.5 text-center font-mono text-[clamp(0.58rem,2.45vw,0.75rem)] tracking-wide sm:w-auto sm:flex-none sm:px-3 sm:text-xs ${filter === item ? "border-black bg-black text-white" : "border-black/20 bg-white text-ink"}`}
             >
               {item}
             </button>
+            {item === "調查員" && menuOpen && (
+              <div className="absolute top-0 left-full z-20 ml-1 flex w-max flex-col border border-black bg-white" onPointerDown={(event) => event.stopPropagation()}>
+                {["全部", ...INVESTIGATOR_DEPARTMENTS].map((department) => (
+                  <button
+                    key={department}
+                    type="button"
+                    onClick={() => {
+                      setFilter("調查員")
+                      setDepartmentFilter(department)
+                      setMenuOpen(false)
+                      setEntrance((current) => current + 1)
+                    }}
+                    className={`px-3 py-1.5 text-left font-mono text-xs tracking-wide ${departmentFilter === department ? "bg-black text-white" : "text-ink hover:bg-black/5"}`}
+                  >
+                    {department}
+                  </button>
+                ))}
+              </div>
+            )}
+            </div>
           ))}
         </div>
         <input
@@ -161,48 +216,62 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
           {needle ? "沒有符合的檔案" : filter === "我的檔案" ? (user ? "尚無你的檔案" : "請先接入終端後再查看我的檔案。") : "尚無已綁定人員"}
         </p>
       ) : (
-        <ul className="roster-grid grid min-w-0 gap-x-4 gap-y-10 pt-10 pr-3 pb-3 pl-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="roster-grid min-w-0 pt-10 pr-3 pb-3 pl-3">
           {ordered.map((record, index) => {
             const sanity = sanityStat(record)
             return (
             <li key={`${entrance}-${record.id}`} className="roster-card" style={{ animationDelay: `${Math.min(index, 8) * 70}ms` }}>
-              <div className="character-shadow">
-              <button type="button" onClick={(event) => { if (primeTouch(event)) return; onOpen(record) }} className={`panel character-card character-sheet relative w-full min-w-0 max-w-full origin-center p-0 text-left transition-transform duration-200 ease-out hover:scale-[1.025] ${record.portraitUrl ? "min-h-[var(--portrait-h)] pr-[var(--portrait-w)]" : ""}`}>
-                <span className="character-logo-clip" aria-hidden="true">
-                  <img src="/logo4.png" alt="" className="character-logo" />
-                </span>
-                <span data-card-copy className="relative z-[4] flex w-full min-w-0 items-end gap-4 p-4 max-sm:gap-[clamp(0.5rem,3cqw,1rem)] max-sm:p-[clamp(0.6rem,3.5cqw,1rem)]">
-                  {record.avatarUrl ? (
-                    <img src={record.avatarUrl} alt="" className="aspect-[7/9] w-16 shrink-0 object-cover max-sm:w-[clamp(2.25rem,20cqw,4rem)]" />
-                  ) : (
-                    <span className="flex aspect-[7/9] w-16 shrink-0 items-center justify-center bg-black font-mono text-xs text-white max-sm:w-[clamp(2.25rem,20cqw,4rem)]">
-                      {(record.name || "?").slice(0, 1)}
-                    </span>
-                  )}
-                  <span className="min-w-0">
-                    <span className="block truncate text-base font-medium">{characterTitle(record)}</span>
-                    <span className="mt-1 block truncate font-mono text-[11px] tracking-wide" style={{ color: FACTION_COLOR[record.faction] || "#5c5854" }}>
-                      {factionLabel(record)}
-                    </span>
-                    <span className={`mt-1 block truncate font-mono text-[11px] text-ash ${factionHasDepartment(record.faction) ? "" : "invisible"}`} aria-hidden={factionHasDepartment(record.faction) ? undefined : true}>
-                      {factionHasDepartment(record.faction) ? record.department : "無 / 民間"}
-                    </span>
-                    {sanity && (
-                      <span className="mt-1 block truncate font-mono text-[11px] text-ash">
-                        理智：{sanity.value}／{sanity.cap}
-                      </span>
-                    )}
-                    <span className="mt-2 block truncate font-mono text-[10px] tracking-[0.14em] text-ash">UID：{record.uid}</span>
-                  </span>
-                </span>
-                <PortraitArt
-                  url={record.portraitUrl}
-                  ratio={{ x: record.portraitX, y: record.portraitY }}
-                  scale={record.portraitScale}
-                  frameClass=""
-                />
-                <span className="character-foot" aria-hidden="true" />
-              </button>
+              <div
+                className="id-stage"
+                onPointerMove={(event) => {
+                  if (event.pointerType !== "mouse") return
+                  const node = event.currentTarget
+                  const box = node.getBoundingClientRect()
+                  const x = (event.clientX - box.left) / box.width - 0.5
+                  const y = (event.clientY - box.top) / box.height - 0.5
+                  node.style.setProperty("--tilt-x", `${(y * 16).toFixed(2)}deg`)
+                  node.style.setProperty("--tilt-y", `${(-x * 18).toFixed(2)}deg`)
+                  node.style.setProperty("--shade-x", `${(-x * 10).toFixed(1)}px`)
+                  node.style.setProperty("--shade-y", `${(-y * 8).toFixed(1)}px`)
+                  node.style.setProperty("--edge-x", `${(x * 3).toFixed(2)}px`)
+                  node.style.setProperty("--edge-y", `${(Math.max(0, y) * 3).toFixed(2)}px`)
+                  node.style.setProperty("--glare-x", `${(84 + x * 28).toFixed(1)}%`)
+                  node.style.setProperty("--glare-y", `${(10 + y * 24).toFixed(1)}%`)
+                  node.style.setProperty("--glare", Math.min(0.68, Math.max(0.2, 0.38 + x * 0.26 - y * 0.26)).toFixed(2))
+                }}
+                onPointerLeave={(event) => {
+                  const node = event.currentTarget
+                  node.style.removeProperty("--tilt-x")
+                  node.style.removeProperty("--tilt-y")
+                  node.style.removeProperty("--shade-x")
+                  node.style.removeProperty("--shade-y")
+                  node.style.removeProperty("--edge-x")
+                  node.style.removeProperty("--edge-y")
+                  node.style.removeProperty("--glare-x")
+                  node.style.removeProperty("--glare-y")
+                  node.style.removeProperty("--glare")
+                }}
+              >
+              <div className="id-shade" aria-hidden="true" />
+              <div className="id-tilt">
+              <span className="id-edge" aria-hidden="true"><span className="id-edge-shape"></span></span>
+              <IdCard
+                as="button"
+                fileNo={record.fileNo}
+                name={record.name}
+                faction={record.faction}
+                department={record.department}
+                avatarUrl={record.avatarUrl}
+                portraitUrl={record.portraitUrl}
+                portraitX={record.portraitX}
+                portraitY={record.portraitY}
+                portraitScale={record.portraitScale}
+                sanity={sanity}
+                anomaly={record.faction === "異常" ? caused[record.id] : null}
+                tags={record.tags || []}
+                onClick={(event) => { if (primeTouch(event)) return; onOpen(record) }}
+              />
+              </div>
               </div>
             </li>
             )

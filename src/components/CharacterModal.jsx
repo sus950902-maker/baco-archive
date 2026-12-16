@@ -57,7 +57,7 @@ export default function CharacterModal({ character, user, staff, onClose, onEdit
             </p>
             {sanity && (
               <p className="mt-1 font-mono text-[11px] tracking-[0.14em] text-ash">
-                理智：{sanity.value}／{sanity.cap}
+                理智：{sanity.value}／{sanity.cap}　{sanity.condition}
               </p>
             )}
             {shown.ownerName && <p className="mt-1 font-mono text-[11px] text-ash">持有者 // {shown.ownerName}</p>}

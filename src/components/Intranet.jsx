@@ -91,7 +91,7 @@ export default function Intranet({ user }) {
   return (
     <section className="relative flex w-full flex-1 flex-col">
       <AnnouncementTicker />
-      <WorldMap live clear fullscreen onLock={setMapLocked} />
+      <WorldMap live clear fullscreen onLock={setMapLocked} canHandle={showHandling} />
       {showHandling && !mapLocked && (
         <div data-map-controls="" className={`relative z-10 ${showAction ? "" : "mt-auto"} flex justify-center px-4 pt-8 pb-8`}>
           <button type="button" className={actionButtonClass} onClick={() => { window.location.hash = "#disaster" }}>

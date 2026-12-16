@@ -69,7 +69,10 @@ export default function EventDetail({ id }) {
                         {index < incident.revealed ? (
                           <p className="text-sm leading-7 whitespace-pre-wrap">{clue}</p>
                         ) : (
-                          <span className="block h-4 bg-black" aria-label="未解析" />
+                          <span className="relative inline-block max-w-full select-none text-sm leading-7" aria-label="未解析">
+                            <span className="invisible whitespace-pre-wrap" aria-hidden="true">{clue}</span>
+                            <span className="absolute inset-0 bg-black" />
+                          </span>
                         )}
                       </li>
                     ))}

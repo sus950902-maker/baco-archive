@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { addDoc, collection, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore"
-import { intelBonus, sanityCost } from "../anomaly"
+import { addDoc, collection, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore"
+import { intelBonus, intelStep, sanityCost } from "../anomaly"
 import { FACTION_COLOR, isInvestigatorFaction } from "../characters"
 import { peekBoundRoster, subscribeBoundRoster } from "../boundRoster"
 import { readActiveCharacterId, subscribeActiveCharacter } from "./TopBar"
 import { readMedia, resolveCloudMedia } from "../cloudMedia"
 import IncidentCover from "./IncidentCover"
-import IncidentMedia from "./IncidentMedia"
 import GradeMark from "./GradeMark"
 import WorldMap from "./WorldMap"
 import { db } from "../firebase"
@@ -14,24 +13,54 @@ import { db } from "../firebase"
 const fieldClass = "mt-2 w-full border border-black/20 bg-white px-3 py-2 text-sm text-black outline-none focus:border-alert"
 const buttonClass = "border border-black px-3 py-2 font-mono text-xs tracking-wide text-ink hover:border-alert hover:text-alert disabled:opacity-40"
 
+function asText(value) {
+  return typeof value === "string" || typeof value === "number" ? String(value) : ""
+}
+
+function asList(value) {
+  return Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : []
+}
+
 function readIncident(id, data) {
+  const source = data && typeof data === "object" ? data : {}
+  const pending = source.pendingHandling && typeof source.pendingHandling === "object" ? source.pendingHandling : null
   return {
     id,
-    title: data.title || "",
-    text: data.text || "",
-    authorName: data.authorName || "",
-    authorCharacterId: data.authorCharacterId || "",
-    victims: Array.isArray(data.victims) ? data.victims : [],
-    clues: Array.isArray(data.clues) ? data.clues : [],
-    media: readMedia(data),
-    revealed: data.revealed || 0,
-    status: data.status || "pending",
-    threat: data.threat || 0,
-    initialThreat: data.initialThreat || 0,
-    grade: data.grade || "",
-    handlings: Array.isArray(data.handlings) ? data.handlings : [],
-    pendingHandling: data.pendingHandling || null,
-    createdAt: data.createdAt?.toMillis?.() || 0,
+    title: asText(source.title),
+    text: asText(source.text),
+    authorName: asText(source.authorName),
+    authorCharacterId: asText(source.authorCharacterId),
+    victims: asList(source.victims),
+    clues: Array.isArray(source.clues) ? source.clues.map((item) => asText(item)) : [],
+    media: readMedia(source),
+    revealed: Number(source.revealed) || 0,
+    parses: asList(source.parses),
+    status: asText(source.status) || "pending",
+    threat: Number(source.threat) || 0,
+    initialThreat: Number(source.initialThreat) || 0,
+    grade: asText(source.grade),
+    handlings: asList(source.handlings).map((item) => ({
+      ...item,
+      name: asText(item.name),
+      outcome: asText(item.outcome),
+      total: Number(item.total) || 0,
+      score: Number(item.score) || 0,
+      bonus: Number(item.bonus) || 0,
+      threatAfter: Number(item.threatAfter) || 0,
+      cost: Number(item.cost) || 0,
+    })),
+    pendingHandling: pending,
+    createdAt: source.createdAt?.toMillis?.() || 0,
+  }
+}
+
+function readFocusId() {
+  const hash = window.location.hash
+  if (!hash.startsWith("#disaster/")) return ""
+  try {
+    return decodeURIComponent(hash.slice("#disaster/".length))
+  } catch {
+    return ""
   }
 }
 
@@ -39,6 +68,70 @@ function outcomeLabel(outcome) {
   if (outcome === "success") return "處理成功"
   if (outcome === "failure") return "處理失敗"
   return "處理持平"
+}
+
+function isHandlingImage(media) {
+  const item = media?.items?.[0]
+  return media?.items?.length === 1 && item && (item.kind === "image" || item.kind === "drive")
+}
+
+function HandlingImage({ value, disabled, onChange, onMedia }) {
+  const [preview, setPreview] = useState(null)
+  const [note, setNote] = useState("")
+  const report = useRef(onMedia)
+  report.current = onMedia
+
+  useEffect(() => {
+    const link = value.trim()
+    if (!link) {
+      setPreview(null)
+      setNote("")
+      report.current(null)
+      return undefined
+    }
+    let ignore = false
+    setPreview(null)
+    setNote("讀取預覽")
+    const timer = setTimeout(async () => {
+      try {
+        const media = await resolveCloudMedia(link)
+        if (ignore) return
+        if (!isHandlingImage(media)) {
+          setPreview(null)
+          setNote("請貼上一張圖片連結")
+          report.current(null)
+          return
+        }
+        setPreview(media)
+        setNote("")
+        report.current(media)
+      } catch (previewError) {
+        if (ignore) return
+        setPreview(null)
+        setNote(previewError.message || "無法預覽圖片")
+        report.current(null)
+      }
+    }, 450)
+    return () => {
+      ignore = true
+      clearTimeout(timer)
+    }
+  }, [value])
+
+  return (
+    <div>
+      <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
+        處理圖片連結
+        <input value={value} disabled={disabled} placeholder="貼上圖片連結後才能投稿" onChange={(event) => onChange(event.target.value)} className={fieldClass} />
+      </label>
+      {preview && (
+        <div className="mx-auto mt-3 w-full max-w-3xl overflow-hidden border border-black/10">
+          <IncidentCover media={preview} fit />
+        </div>
+      )}
+      {note && <p className={`mt-2 font-mono text-[11px] ${note === "讀取預覽" ? "text-ash" : "text-alert"}`}>{note}</p>}
+    </div>
+  )
 }
 
 export default function DisasterBoard({ user, onNotice }) {
@@ -57,17 +150,31 @@ export default function DisasterBoard({ user, onNotice }) {
   const [mediaPreview, setMediaPreview] = useState(null)
   const [mediaNote, setMediaNote] = useState("")
   const [handlingText, setHandlingText] = useState({})
+  const [handlingLink, setHandlingLink] = useState({})
+  const [handlingMedia, setHandlingMedia] = useState({})
   const [composing, setComposing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [focusId, setFocusId] = useState(() => readFocusId())
 
-  useEffect(() => subscribeBoundRoster((snapshot) => setRecords(snapshot.records)), [])
+  useEffect(() => subscribeBoundRoster((snapshot) => setRecords(Array.isArray(snapshot.records) ? snapshot.records : [])), [])
   useEffect(() => subscribeActiveCharacter(setActiveId), [])
+  useEffect(() => {
+    const syncFocus = () => setFocusId(readFocusId())
+    window.addEventListener("hashchange", syncFocus)
+    return () => window.removeEventListener("hashchange", syncFocus)
+  }, [])
   useEffect(() => {
     setActiveId(readActiveCharacterId(user?.uid))
   }, [user?.uid])
   useEffect(() => onSnapshot(query(collection(db, "incidents"), orderBy("createdAt", "desc")), (snap) => {
-    setIncidents(snap.docs.map((entry) => readIncident(entry.id, entry.data())))
+    setIncidents(snap.docs.flatMap((entry) => {
+      try {
+        return [readIncident(entry.id, entry.data())]
+      } catch {
+        return []
+      }
+    }))
   }, () => setError("異常事件讀取失敗")), [])
   useEffect(() => {
     const link = mediaLink.trim()
@@ -97,9 +204,10 @@ export default function DisasterBoard({ user, onNotice }) {
     }
   }, [mediaLink])
 
-  const owned = records.filter((record) => user && record.ownerUid === user.uid)
+  const roster = Array.isArray(records) ? records.filter((record) => record && typeof record === "object") : []
+  const owned = roster.filter((record) => user && record.ownerUid === user.uid)
   const active = owned.find((record) => record.id === activeId) || owned[0] || null
-  const victimChoices = records.filter((record) => record.faction === "調查員" || record.faction === "議會" || record.faction === "民眾")
+  const victimChoices = roster.filter((record) => record.faction === "調查員" || record.faction === "議會" || record.faction === "民眾")
   const victimQueryText = victimQuery.trim().toLowerCase()
   const victimMatches = victimChoices.filter((record) => {
     if (!victimQueryText) return true
@@ -168,6 +276,7 @@ export default function DisasterBoard({ user, onNotice }) {
         handlings: [],
         pendingHandling: null,
         parserId: "",
+        parses: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
@@ -190,9 +299,17 @@ export default function DisasterBoard({ user, onNotice }) {
     setBusy(true)
     setError("")
     try {
+      const bonus = intelStep(incident.clues.length)
       await updateDoc(doc(db, "incidents", incident.id), {
         revealed: incident.revealed + 1,
         parserId: active.id,
+        parses: [...(incident.parses || []), {
+          characterId: active.id,
+          name: active.name || "未命名",
+          faction: active.faction,
+          bonus,
+          at: Timestamp.now(),
+        }],
         updatedAt: serverTimestamp(),
       })
       onNotice?.({ code: "INCIDENT // PARSED", message: "已解析 1 條隱藏信息。" })
@@ -205,8 +322,13 @@ export default function DisasterBoard({ user, onNotice }) {
 
   async function fileHandling(incident) {
     const note = (handlingText[incident.id] || "").trim()
+    const image = handlingMedia[incident.id]
     if (!note) {
       setError("請填寫異常處理")
+      return
+    }
+    if (!isHandlingImage(image)) {
+      setError("請貼上處理圖片")
       return
     }
     setBusy(true)
@@ -220,16 +342,72 @@ export default function DisasterBoard({ user, onNotice }) {
           faction: active.faction,
           ownerUid: user.uid,
           text: note,
+          image,
+          at: Timestamp.now(),
         },
         updatedAt: serverTimestamp(),
       })
       setHandlingText((current) => ({ ...current, [incident.id]: "" }))
+      setHandlingLink((current) => ({ ...current, [incident.id]: "" }))
       onNotice?.({ code: "INCIDENT // HANDLING", message: "異常處理已投稿，等待工作人員評分。" })
     } catch (fileError) {
       setError(fileError.message || "異常處理投稿失敗")
     } finally {
       setBusy(false)
     }
+  }
+
+  const focused = focusId ? incidents.find((incident) => incident.id === focusId) : null
+  if (focusId) {
+    const bonus = focused ? intelBonus(focused.clues.length, focused.revealed) : 0
+    return (
+      <section className="mx-auto w-full max-w-3xl px-4 py-16 text-[#1a1a1a] sm:px-6 sm:py-24">
+        <button type="button" onClick={() => { window.location.hash = "#intranet" }} className="mb-5 font-mono text-[11px] tracking-wide text-ash hover:text-ink">
+          [ 返回地圖 ]
+        </button>
+        {!focused && <p className="font-mono text-xs tracking-wide text-ash">{error || "事件讀取中"}</p>}
+        {focused && (
+          <article className="panel hud-corner p-5 sm:p-6">
+            <div>
+              <p className="font-mono text-[11px] tracking-[0.16em] text-ash">
+                {focused.status === "pending" ? "審核中" : focused.status === "resolved" ? "已解決" : <GradeMark grade={focused.grade} />}
+                {focused.status !== "pending" ? `　威脅 ${focused.threat}　初始 ${focused.initialThreat}　理智消耗 ${sanityCost(focused.initialThreat)}　情報加成 +${bonus}` : ""}
+              </p>
+              <h3 className="mt-2 text-lg font-medium">{focused.title}</h3>
+              <p className="mt-2 text-sm leading-7">{focused.text}</p>
+              <ul className="mt-2 grid gap-1">
+                {focused.clues.map((clue, index) => (
+                  <li key={index} className="font-mono text-[11px] text-ash">{index < focused.revealed ? clue : "未解析"}</li>
+                ))}
+              </ul>
+              {focused.handlings.map((item, index) => (
+                <p key={index} className="mt-2 font-mono text-[11px] text-ash">
+                  {item.name}　{outcomeLabel(item.outcome)}　處理 {item.total}（力度 {item.score}＋情報 {item.bonus}{item.penalty ? `＋醫療 ${item.penalty}` : ""}）　威脅 {item.threatAfter}　理智 -{item.cost}
+                </p>
+              ))}
+              {focused.pendingHandling && <p className="mt-2 font-mono text-[11px] text-ash">{asText(focused.pendingHandling.name) || "未命名"} 的異常處理等待評分</p>}
+              {focused.status === "active" && canParse && focused.revealed < focused.clues.length && (
+                <button type="button" disabled={busy} onClick={() => reveal(focused)} className={`mt-4 ${buttonClass}`}>[ 解析信息 ]</button>
+              )}
+              {focused.pendingHandling?.image && <IncidentCover media={focused.pendingHandling.image} fit />}
+              {focused.status === "active" && canHandle && !focused.pendingHandling && (
+                <div className="mt-4 grid gap-4">
+                  <textarea value={handlingText[focused.id] || ""} maxLength={300} disabled={busy} onChange={(event) => setHandlingText((current) => ({ ...current, [focused.id]: event.target.value }))} className={`${fieldClass} min-h-20`} />
+                  <HandlingImage
+                    value={handlingLink[focused.id] || ""}
+                    disabled={busy}
+                    onChange={(next) => setHandlingLink((current) => ({ ...current, [focused.id]: next }))}
+                    onMedia={(media) => setHandlingMedia((current) => ({ ...current, [focused.id]: media }))}
+                  />
+                  <button type="button" disabled={busy || !(handlingText[focused.id] || "").trim() || !isHandlingImage(handlingMedia[focused.id])} onClick={() => fileHandling(focused)} className={`mt-2 ${buttonClass}`}>[ 投稿異常處理 ]</button>
+                </div>
+              )}
+              {error && <p className="mt-3 font-mono text-[11px] text-alert">{error}</p>}
+            </div>
+          </article>
+        )}
+      </section>
+    )
   }
 
   if (canAuthor && !composing) {
@@ -378,8 +556,7 @@ export default function DisasterBoard({ user, onNotice }) {
               </p>
               <h3 className="mt-2 text-lg font-medium">{incident.title}</h3>
               <p className="mt-2 text-sm leading-7">{incident.text}</p>
-              <IncidentMedia media={incident.media} />
-              {incident.victims.length > 0 && <p className="mt-2 font-mono text-[11px] text-ash">受害者　{incident.victims.map((item) => `${item.faction} ${item.name}`).join("、")}</p>}
+              {incident.victims.length > 0 && <p className="mt-2 font-mono text-[11px] text-ash">受害者　{incident.victims.map((item) => `${asText(item.faction)} ${asText(item.name)}`).join("、")}</p>}
               <ul className="mt-2 grid gap-1">
                 {incident.clues.map((clue, index) => (
                   <li key={index} className="font-mono text-[11px] text-ash">{index < incident.revealed ? clue : "未解析"}</li>
@@ -387,17 +564,24 @@ export default function DisasterBoard({ user, onNotice }) {
               </ul>
               {incident.handlings.map((item, index) => (
                 <p key={index} className="mt-2 font-mono text-[11px] text-ash">
-                  {item.name}　{outcomeLabel(item.outcome)}　處理 {item.total}（力度 {item.score}＋情報 {item.bonus}）　威脅 {item.threatAfter}　理智 -{item.cost}
+                  {item.name}　{outcomeLabel(item.outcome)}　處理 {item.total}（力度 {item.score}＋情報 {item.bonus}{item.penalty ? `＋醫療 ${item.penalty}` : ""}）　威脅 {item.threatAfter}　理智 -{item.cost}
                 </p>
               ))}
-              {incident.pendingHandling && <p className="mt-2 font-mono text-[11px] text-ash">{incident.pendingHandling.name} 的異常處理等待評分</p>}
+              {incident.pendingHandling && <p className="mt-2 font-mono text-[11px] text-ash">{asText(incident.pendingHandling.name) || "未命名"} 的異常處理等待評分</p>}
               {incident.status === "active" && canParse && incident.revealed < incident.clues.length && (
                 <button type="button" disabled={busy} onClick={() => reveal(incident)} className={`mt-4 ${buttonClass}`}>[ 解析信息 ]</button>
               )}
+              {incident.pendingHandling?.image && <div className="mt-3"><IncidentCover media={incident.pendingHandling.image} fit /></div>}
               {incident.status === "active" && canHandle && !incident.pendingHandling && (
-                <div className="mt-4">
+                <div className="mt-4 grid gap-4">
                   <textarea value={handlingText[incident.id] || ""} maxLength={300} disabled={busy} onChange={(event) => setHandlingText((current) => ({ ...current, [incident.id]: event.target.value }))} className={`${fieldClass} min-h-20`} />
-                  <button type="button" disabled={busy} onClick={() => fileHandling(incident)} className={`mt-2 ${buttonClass}`}>[ 投稿異常處理 ]</button>
+                  <HandlingImage
+                    value={handlingLink[incident.id] || ""}
+                    disabled={busy}
+                    onChange={(next) => setHandlingLink((current) => ({ ...current, [incident.id]: next }))}
+                    onMedia={(media) => setHandlingMedia((current) => ({ ...current, [incident.id]: media }))}
+                  />
+                  <button type="button" disabled={busy || !(handlingText[incident.id] || "").trim() || !isHandlingImage(handlingMedia[incident.id])} onClick={() => fileHandling(incident)} className={`mt-2 ${buttonClass}`}>[ 投稿異常處理 ]</button>
                 </div>
               )}
             </article>

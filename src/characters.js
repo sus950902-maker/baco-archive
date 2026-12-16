@@ -18,6 +18,19 @@ const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 export const FACTIONS = ["調查員", "異常", "民眾", "議會"]
 
+export const CHARACTER_TAGS = ["可互動", "不可互動", "互動請私訊", "跑劇情中"]
+
+export function characterTags(value) {
+  const source = Array.isArray(value) ? value : []
+  const next = []
+  for (const item of source) {
+    if (!CHARACTER_TAGS.includes(item) || next.includes(item)) continue
+    next.push(item)
+    if (next.length === 3) break
+  }
+  return next
+}
+
 export const FACTION_COLOR = {
   調查員: "#10b981",
   異常: "#f59e0b",
@@ -37,6 +50,7 @@ export const INVESTIGATOR_DEPARTMENTS = [
   "情報監測部",
   "先遣機動部",
   "後勤支援部",
+  "醫療救援部",
   "研發工程部",
   "異常收容部",
 ]
@@ -53,13 +67,45 @@ export function factionHasDepartment(faction) {
   return faction !== "異常" && faction !== "民眾"
 }
 
+export function sanityCapFor(department) {
+  return department === "先遣機動部" || department === "醫療救援部" ? 4 : 3
+}
+
 export function sanityStat(record) {
   if (!isInvestigatorFaction(record?.faction)) return null
-  const cap = 3 + (record.department === "先遣機動部" ? 1 : 0)
+  const cap = sanityCapFor(record?.department)
   const savedCap = Number.isFinite(record.sanityCap) ? record.sanityCap : cap
-  const saved = Number.isFinite(record.sanity) ? record.sanity : savedCap
-  const value = Math.min(cap, Math.max(0, saved + (cap - savedCap)))
-  return { value, cap }
+  const saved = Number.isFinite(record.sanity) ? record.sanity : cap
+  if (record?.condition === "失控") return { value: 0, cap, condition: "失控" }
+  const value = saved >= savedCap ? cap : Math.min(cap, Math.max(0, saved))
+  const condition = value > 0 ? "正常" : "精神崩潰"
+  return { value, cap, condition }
+}
+
+export function stepSanity(record, delta, allowRecover = false) {
+  const sanity = sanityStat(record)
+  if (!sanity) return null
+  if (sanity.condition === "失控" && !allowRecover) return null
+  const step = delta < 0 ? -1 : 1
+  if (sanity.condition === "失控") {
+    if (step < 0) return null
+    return { value: 1, cap: sanity.cap, condition: "正常" }
+  }
+  if (step < 0 && sanity.value <= 0) return { value: 0, cap: sanity.cap, condition: "失控" }
+  const value = Math.min(sanity.cap, Math.max(0, sanity.value + step))
+  if (value === sanity.value) return null
+  return { value, cap: sanity.cap, condition: value > 0 ? "正常" : "精神崩潰" }
+}
+
+export function applySanityCost(record, cost) {
+  const sanity = sanityStat(record)
+  if (!sanity) return null
+  if (sanity.condition === "失控") return { value: 0, cap: sanity.cap, condition: "失控" }
+  const spend = Math.max(0, Number(cost) || 0)
+  if (sanity.value > 0 && sanity.value < spend) return null
+  const value = Math.max(0, sanity.value - spend)
+  const condition = value > 0 ? "正常" : sanity.value <= 0 && spend > 0 ? "失控" : "精神崩潰"
+  return { value, cap: sanity.cap, condition }
 }
 
 export function isStaffRole(role) {
@@ -91,7 +137,7 @@ export function normalizeBindCode(value) {
   return `${raw.slice(0, 4)}-${raw.slice(4)}`
 }
 
-const NUMBERED_FACTIONS = ["調查員", "異常"]
+export const NUMBERED_FACTIONS = ["調查員", "異常", "民眾"]
 
 function padFileNo(value) {
   return String(value).padStart(3, "0")
@@ -318,7 +364,7 @@ export function characterTitle(record) {
 
 export function factionLabel(record) {
   const faction = record?.faction || ""
-  if ((faction === "調查員" || faction === "異常") && record?.fileNo) return `${faction} 編號：${record.fileNo}`
+  if (NUMBERED_FACTIONS.includes(faction) && record?.fileNo) return `${faction} 編號：${record.fileNo}`
   if (faction === "議會" && record?.fileNo) return `${faction} 代號：${record.fileNo}`
   return faction
 }
@@ -348,6 +394,8 @@ export function publicCharacter(id, data) {
     updatedAt: data.updatedAt?.toMillis?.() || 0,
     sanity: Number.isFinite(data.sanity) ? data.sanity : null,
     sanityCap: Number.isFinite(data.sanityCap) ? data.sanityCap : null,
+    condition: data.condition === "失控" ? "失控" : data.condition === "精神崩潰" ? "精神崩潰" : "正常",
+    tags: characterTags(data.tags),
   }
 }
 
@@ -370,5 +418,7 @@ export function rosterCard(id, data) {
     updatedAt: time(data.updatedAt),
     sanity: Number.isFinite(data.sanity) ? data.sanity : null,
     sanityCap: Number.isFinite(data.sanityCap) ? data.sanityCap : null,
+    condition: data.condition === "失控" ? "失控" : data.condition === "精神崩潰" ? "精神崩潰" : "正常",
+    tags: characterTags(data.tags),
   }
 }

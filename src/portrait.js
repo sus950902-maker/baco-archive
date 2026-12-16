@@ -44,13 +44,12 @@ export function fitPortrait(natural, frame, zoom = 1) {
 }
 
 export function clampPortrait(x, y, frame, size) {
-  const minX = Math.min(0, frame.width - size.width)
-  const maxX = Math.max(0, frame.width - size.width)
-  const minY = Math.min(-frame.height * PORTRAIT_TOP, frame.height - size.height)
-  const maxY = Math.max(-frame.height * PORTRAIT_TOP, frame.height - size.height)
+  if (!frame.width || !frame.height || !size.width || !size.height) return { x: 0, y: 0 }
+  const keepX = frame.width * 0.12
+  const keepY = frame.height * 0.12
   return {
-    x: Math.min(maxX, Math.max(minX, x)),
-    y: Math.min(maxY, Math.max(minY, y)),
+    x: Math.min(frame.width - keepX, Math.max(keepX - size.width, x)),
+    y: Math.min(frame.height - keepY, Math.max(keepY - size.height - frame.height * PORTRAIT_TOP, y)),
   }
 }
 

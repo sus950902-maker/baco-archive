@@ -50,6 +50,7 @@ function clearanceLabel(role) {
 
 function readPage() {
   if (window.location.hash.startsWith("#event/")) return "events"
+  if (window.location.hash.startsWith("#disaster/")) return "disaster"
   return PAGES[window.location.hash] || "archive"
 }
 
@@ -67,7 +68,7 @@ export default function App() {
   const [clearance, setClearance] = useState(null)
   const [openCharacter, setOpenCharacter] = useState(null)
   const [editingCharacter, setEditingCharacter] = useState(null)
-  const [staffEntry, setStaffEntry] = useState({ filter: "全部", token: 0 })
+  const [staffEntry, setStaffEntry] = useState({ filter: "我的檔案", token: 0 })
   const role = isStaffRole(profile?.role) ? profile.role : profile?.role === "low" ? "low" : roleFromClearance(clearance)
   const staff = isStaffRole(role)
   const domainAccess = role === "low" || staff
@@ -107,9 +108,9 @@ export default function App() {
   }, [intranetHidden])
 
   useEffect(() => {
-    if (page !== "staff" || staffEntry.filter === "全部") return
-    setStaffEntry((current) => ({ ...current, filter: "全部" }))
-  }, [page, staffEntry.filter])
+    if (page === "staff") return
+    setStaffEntry((current) => (current.filter === "我的檔案" ? current : { ...current, filter: "我的檔案" }))
+  }, [page])
 
   useEffect(() => {
     if (page !== "archive") {
