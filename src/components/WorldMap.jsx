@@ -159,10 +159,16 @@ function gradeLetter(grade) {
 }
 
 function gradeTone(grade) {
-  const t = (GRADE_RANK[grade] ?? 0) / 6
-  const red = Math.round(26 + t * 194)
-  const rest = Math.round(26 + t * 12)
-  return `rgb(${red}, ${rest}, ${rest})`
+  return (GRADE_RANK[grade] ?? 0) >= GRADE_RANK.S ? "#dc2626" : "#1a1a1a"
+}
+
+function FactionChip({ faction }) {
+  const color = FACTION_COLOR[faction] || "#1a1a1a"
+  return (
+    <span className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10px] tracking-wide" style={{ color, backgroundColor: `${color}22` }}>
+      {faction || "未分派"}
+    </span>
+  )
 }
 
 function castGroups(mark) {
@@ -601,26 +607,27 @@ function FocusDossier({ mark, canHandle = false }) {
 
   return createPortal(
     <aside
-      ref={scroller}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onWheel={(event) => event.stopPropagation()}
-      className="map-dossier pointer-events-auto fixed z-[32] flex w-[min(38rem,calc(100vw-1.5rem))] cursor-grab touch-pan-y flex-col overflow-y-auto overscroll-contain border border-[#1a1a1a] bg-[#f2f2f2] text-[#1a1a1a] shadow-[0_18px_40px_rgba(0,0,0,0.38)] active:cursor-grabbing sm:w-[min(42rem,60vw)]"
+      className="map-dossier pointer-events-auto fixed z-[32] flex w-[min(38rem,calc(100vw-1.5rem))] cursor-grab touch-pan-y flex-col overflow-hidden border border-[#1a1a1a] bg-[#f2f2f2] text-[#1a1a1a] shadow-[0_18px_40px_rgba(0,0,0,0.38)] active:cursor-grabbing sm:w-[min(42rem,60vw)]"
       style={{ top: "calc(var(--header-h, 6.5rem) + 0.75rem)", bottom: "5.5rem", right: "18%" }}
     >
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-black px-4 py-2 text-white">
+      <div className="flex shrink-0 items-center justify-between bg-black px-4 py-1.5 text-white">
         <p className="font-mono text-[11px] tracking-[0.18em]">INCIDENT FILE // 事件檔案</p>
-        <p className="font-mono text-[11px] tracking-[0.16em]">級別 {gradeLetter(mark.grade)}</p>
+        <p className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[11px] tracking-[0.12em] text-white" style={{ backgroundColor: gradeTone(mark.grade) }}>
+          <span className="size-1.5 rounded-full bg-white/80" />
+          級別 {gradeLetter(mark.grade)}
+        </p>
       </div>
-      <div className="px-4 py-4">
+      <div ref={scroller} className="map-dossier-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {mark.media?.items?.length > 0 && (
-          <div className="bg-white p-2.5 shadow-[0_8px_16px_rgba(0,0,0,0.14)]">
-            <IncidentCover media={mark.media} fit frameClass="h-[24rem] w-full shrink-0" />
-          </div>
+          <IncidentCover media={mark.media} fit frameClass="h-[24rem] w-full shrink-0" />
         )}
-        <div className="mt-10 flex items-start gap-4">
+        <div className="px-4 py-4">
+        <div className="flex items-stretch gap-4">
           <div className="min-w-0 flex-1">
             <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">事件名稱</p>
             <h2 className="mt-1 border-b border-[#1a1a1a] pb-1 text-lg font-medium" style={{ color: "#1a1a1a" }}>{mark.title}</h2>
@@ -634,83 +641,86 @@ function FocusDossier({ mark, canHandle = false }) {
                 <p className="mt-1 truncate border-b border-[#1a1a1a] pb-1 text-sm">{mark.authorName || "未命名"}</p>
               </div>
             </div>
-            <p className="mt-4 font-mono text-[10px] tracking-[0.16em] text-[#737373]">事件介紹</p>
-            <p className="mt-1 min-h-16 border border-[#1a1a1a]/15 bg-white/70 px-2 py-1.5 text-sm leading-7 whitespace-pre-wrap">{mark.text}</p>
-            <div className="mt-3 border border-[#1a1a1a]/15 bg-white/70 px-2 py-2">
-              {parses.map((item, index) => {
-                const person = personOf(item)
-                return (
-                  <div key={`parse-${index}`} className={index > 0 ? "mt-2" : ""}>
-                    <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
-                      <span style={{ color: FACTION_COLOR[person.faction] || "#1a1a1a" }}>{[person.faction, person.name || "未命名"].filter(Boolean).join(" ")}</span>
-                      <span>　探查到了關鍵信息，處理難度降低，針對該異常處理行動+{item.bonus ?? intelStep(mark.clues.length)}分{recordClock(item.at) ? `　${recordClock(item.at)}` : ""}</span>
-                    </p>
-                  </div>
-                )
-              })}
-              {mark.handlings.map((item, index) => {
-                const after = Number(item.threatAfter)
-                const total = Number(item.total) || 0
-                const before = item.outcome === "success" ? after + total : item.outcome === "failure" ? Math.max(0, after - total) : after
-                const direction = before > after ? "降低" : before < after ? "提升" : "維持"
-                const outcome = item.outcome === "success" ? "處理成功" : item.outcome === "failure" ? "處理失敗" : "處理持平"
-                return (
-                <div key={index} className={parses.length || index > 0 ? "mt-2" : ""}>
-                  <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
-                    <span style={{ color: FACTION_COLOR[personOf(item).faction] || "#1a1a1a" }}>{[personOf(item).faction, personOf(item).name || item.name || "未命名"].filter(Boolean).join(" ")}</span>
-                    <span>　</span>
-                    <span style={{ color: item.outcome === "success" ? "#16a34a" : item.outcome === "failure" ? "#dc2626" : "#737373" }}>{outcome}</span>
-                    <span>　事件威脅程度{direction} {before} -&gt; {after}{recordClock(item.at) ? `　${recordClock(item.at)}` : ""}</span>
-                  </p>
-                  {item.text && <p className="mt-1 text-sm leading-7 whitespace-pre-wrap">{item.text}</p>}
-                  {item.image?.items?.length > 0 && <div className="mt-2"><IncidentCover media={item.image} fit /></div>}
-                </div>
-                )
-              })}
-              {mark.pendingHandling && (
-                <div className={parses.length || mark.handlings.length ? "mt-2" : ""}>
-                  <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">
-                    <span style={{ color: FACTION_COLOR[personOf(mark.pendingHandling).faction] || "#1a1a1a" }}>{[personOf(mark.pendingHandling).faction, personOf(mark.pendingHandling).name || mark.pendingHandling.name || "未命名"].filter(Boolean).join(" ")}</span>
-                    <span>　等待評分{recordClock(mark.pendingHandling.at) ? `　${recordClock(mark.pendingHandling.at)}` : ""}</span>
-                  </p>
-                  {mark.pendingHandling.text && <p className="mt-1 text-sm leading-7 whitespace-pre-wrap">{mark.pendingHandling.text}</p>}
-                  {mark.pendingHandling.image?.items?.length > 0 && <div className="mt-2"><IncidentCover media={mark.pendingHandling.image} fit /></div>}
-                </div>
-              )}
-              {!parses.length && !mark.handlings.length && !mark.pendingHandling && <p className="font-mono text-[10px] tracking-[0.14em] text-[#737373]">尚無處理</p>}
-            </div>
-            {mark.clues.length > 0 && (
-              <div className="mt-4">
-                <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">異常信息　目前解析進度{mark.revealed}/{mark.clues.length}　異常處理加成狀態：+{intelBonus(mark.clues.length, mark.revealed)}分</p>
-                <ul className="mt-2 grid gap-2">
-                  {mark.clues.map((clue, index) => (
-                    <li key={index}>
-                      {index < mark.revealed ? (
-                        <p className="border-b border-dashed border-[#1a1a1a]/40 pb-1 text-sm leading-7 whitespace-pre-wrap">{clue}</p>
-                      ) : (
-                        <span className="relative inline-block max-w-full select-none text-sm leading-7" aria-label="未解析">
-                          <span className="invisible whitespace-pre-wrap" aria-hidden="true">{clue}</span>
-                          <span className="absolute inset-0 bg-black" />
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </div>
-          <div className="w-24 shrink-0 border border-[#1a1a1a] bg-white px-2 py-2 text-center">
+          <div className="flex w-24 shrink-0 flex-col items-center justify-center border border-[#e6e6e6] border-t-[3px] bg-white px-2 py-3 text-center" style={{ borderTopColor: gradeTone(mark.grade) }}>
             <p className="font-mono text-[10px] tracking-[0.16em] text-[#737373]">級別</p>
             <p className="mt-2 text-6xl leading-none font-black tracking-tight" style={{ color: gradeTone(mark.grade) }}>
               {gradeLetter(mark.grade)}
             </p>
           </div>
         </div>
+        <p className="mt-5 font-mono text-[10px] tracking-[0.16em] text-[#737373]">事件介紹</p>
+        <p className="mt-2 min-h-16 rounded-md border border-[#e5e5e5] bg-white px-3 py-2.5 text-sm leading-7 whitespace-pre-wrap">{mark.text}</p>
+        {mark.clues.length > 0 && (
+          <div className="mt-4 overflow-hidden rounded-md border border-[#d7ebe6] bg-white">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#e7f6f2] px-3 py-2">
+              <p className="text-sm font-medium text-[#1a1a1a]">異常信息</p>
+              <p className="font-mono text-[11px] text-[#737373]">目前解析進度 {mark.revealed}/{mark.clues.length}</p>
+              <p className="rounded-full bg-[#d3efe8] px-2 py-0.5 font-mono text-[11px] text-[#3d6f64]">異常處理加成狀態：+{intelBonus(mark.clues.length, mark.revealed)}分</p>
+            </div>
+            <ul className="grid gap-2 px-3 py-2.5">
+              {mark.clues.map((clue, index) => (
+                <li key={index}>
+                  {index < mark.revealed ? (
+                    <p className="text-sm leading-7 whitespace-pre-wrap">{clue}</p>
+                  ) : (
+                    <span className="relative inline-block max-w-full select-none text-sm leading-7" aria-label="未解析">
+                      <span className="invisible whitespace-pre-wrap" aria-hidden="true">{clue}</span>
+                      <span className="absolute inset-0 bg-black" />
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="mt-4 overflow-hidden rounded-md border border-[#e5e5e5] bg-white">
+          {parses.map((item, index) => {
+            const person = personOf(item)
+            const clock = recordClock(item.at)
+            return (
+              <div key={`parse-${index}`} className="flex items-center gap-2 border-b border-[#ececec] px-3 py-2 last:border-b-0">
+                <FactionChip faction={person.faction} />
+                <p className="min-w-0 flex-1 text-[13px] leading-6 text-[#3f3f3f]">
+                  {person.name || "未命名"}　探查到了關鍵信息，處理難度降低，針對該異常處理行動+{item.bonus ?? intelStep(mark.clues.length)}分
+                </p>
+                {clock && <span className="shrink-0 font-mono text-[10px] text-[#a3a3a3]">{clock}</span>}
+              </div>
+            )
+          })}
+          {mark.handlings.map((item, index) => {
+            const after = Number(item.threatAfter)
+            const total = Number(item.total) || 0
+            const before = item.outcome === "success" ? after + total : item.outcome === "failure" ? Math.max(0, after - total) : after
+            const direction = before > after ? "降低" : before < after ? "提升" : "維持"
+            const outcome = item.outcome === "success" ? "處理成功" : item.outcome === "failure" ? "處理失敗" : "處理持平"
+            const clock = recordClock(item.at)
+            return (
+              <div key={index} className="flex items-center gap-2 border-b border-[#ececec] px-3 py-2 last:border-b-0">
+                <FactionChip faction={personOf(item).faction} />
+                <p className="min-w-0 flex-1 text-[13px] leading-6 text-[#3f3f3f]">
+                  <span style={{ color: item.outcome === "success" ? "#16a34a" : item.outcome === "failure" ? "#dc2626" : "#737373" }}>{outcome}</span>
+                  <span>　事件威脅程度{direction} {before} → {after}</span>
+                </p>
+                {clock && <span className="shrink-0 font-mono text-[10px] text-[#a3a3a3]">{clock}</span>}
+              </div>
+            )
+          })}
+          {mark.pendingHandling && (
+            <div className="flex items-center gap-2 border-b border-[#ececec] px-3 py-2 last:border-b-0">
+              <FactionChip faction={personOf(mark.pendingHandling).faction} />
+              <p className="min-w-0 flex-1 text-[13px] leading-6 text-[#3f3f3f]">等待評分</p>
+              {recordClock(mark.pendingHandling.at) && <span className="shrink-0 font-mono text-[10px] text-[#a3a3a3]">{recordClock(mark.pendingHandling.at)}</span>}
+            </div>
+          )}
+          {!parses.length && !mark.handlings.length && !mark.pendingHandling && <p className="px-3 py-2 font-mono text-[10px] tracking-[0.14em] text-[#737373]">尚無處理</p>}
+        </div>
         {canHandle && (
-          <button type="button" onClick={() => { window.location.hash = `#disaster/${encodeURIComponent(mark.id)}` }} className="mx-auto mt-6 block w-fit bg-black px-4 py-2 font-mono text-xs tracking-[0.16em] text-white">
+          <button type="button" onClick={() => { window.location.hash = `#disaster/${encodeURIComponent(mark.id)}` }} className="mx-auto mt-6 block w-fit rounded-md bg-black px-8 py-2.5 font-mono text-xs tracking-[0.16em] text-white">
             異常處理
           </button>
         )}
+        </div>
       </div>
     </aside>,
     document.body,

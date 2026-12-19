@@ -67,13 +67,14 @@ export function factionHasDepartment(faction) {
   return faction !== "異常" && faction !== "民眾"
 }
 
-export function sanityCapFor(department) {
-  return department === "先遣機動部" || department === "醫療救援部" ? 4 : 3
+export function sanityCapFor(department, faction) {
+  const base = department === "醫療救援部" ? 4 : 3
+  return faction === "議會" ? base + 3 : base
 }
 
 export function sanityStat(record) {
   if (!isInvestigatorFaction(record?.faction)) return null
-  const cap = sanityCapFor(record?.department)
+  const cap = sanityCapFor(record?.department, record?.faction)
   const savedCap = Number.isFinite(record.sanityCap) ? record.sanityCap : cap
   const saved = Number.isFinite(record.sanity) ? record.sanity : cap
   if (record?.condition === "失控") return { value: 0, cap, condition: "失控" }
@@ -232,6 +233,7 @@ export async function createCharacter(input) {
     idCardUrl: input.idCardUrl || "",
     idCardPublicId: input.idCardPublicId || "",
     bio: input.bio || "",
+    line: input.line || "",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   })
@@ -390,6 +392,10 @@ export function publicCharacter(id, data) {
     idCardUrl: data.idCardUrl || "",
     idCardPublicId: data.idCardPublicId || "",
     bio: data.bio || "",
+    line: typeof data.line === "string" ? data.line : "",
+    facebook: typeof data.facebook === "string" ? data.facebook : "",
+    discord: typeof data.discord === "string" ? data.discord : "",
+    instagram: typeof data.instagram === "string" ? data.instagram : "",
     createdAt: data.createdAt?.toMillis?.() || 0,
     updatedAt: data.updatedAt?.toMillis?.() || 0,
     sanity: Number.isFinite(data.sanity) ? data.sanity : null,
@@ -420,5 +426,9 @@ export function rosterCard(id, data) {
     sanityCap: Number.isFinite(data.sanityCap) ? data.sanityCap : null,
     condition: data.condition === "失控" ? "失控" : data.condition === "精神崩潰" ? "精神崩潰" : "正常",
     tags: characterTags(data.tags),
+    line: typeof data.line === "string" ? data.line : "",
+    facebook: typeof data.facebook === "string" ? data.facebook : "",
+    discord: typeof data.discord === "string" ? data.discord : "",
+    instagram: typeof data.instagram === "string" ? data.instagram : "",
   }
 }

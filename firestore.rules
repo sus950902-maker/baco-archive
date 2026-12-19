@@ -259,10 +259,10 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sanity', 'sanityCap', 'condition', 'updatedAt'])
             && request.resource.data.sanity is int
             && request.resource.data.sanity >= 0
-            && request.resource.data.sanity <= 4
+            && request.resource.data.sanity <= 7
             && request.resource.data.sanityCap is int
             && request.resource.data.sanityCap >= 3
-            && request.resource.data.sanityCap <= 4
+            && request.resource.data.sanityCap <= 7
             && request.resource.data.condition in ['正常', '精神崩潰', '失控']
             && (
               resource.data.get('condition', '正常') == '失控'

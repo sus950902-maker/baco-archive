@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } fr
 import { clampPortrait, fitPortrait, portraitOffset, portraitRatio, portraitSources } from "../portrait"
 import IdCard from "./IdCard"
 
-const PortraitField = forwardRef(function PortraitField({ existingUrl = "", ratio, scale = 1, disabled = false, fileNo = "", avatarUrl = "", name = "", faction = "", department = "", sanity = null, tags = [] }, ref) {
+const PortraitField = forwardRef(function PortraitField({ existingUrl = "", ratio, scale = 1, disabled = false, fileNo = "", avatarUrl = "", name = "", faction = "", department = "", line = "", facebook = "", discord = "", instagram = "", sanity = null, tags = [] }, ref) {
   const frameRef = useRef(null)
   const drag = useRef(null)
   const [link, setLink] = useState(existingUrl)
@@ -194,6 +194,10 @@ const PortraitField = forwardRef(function PortraitField({ existingUrl = "", rati
           name={name}
           faction={faction}
           department={department}
+          line={line}
+          facebook={facebook}
+          discord={discord}
+          instagram={instagram}
           avatarUrl={avatarUrl}
           portraitNode={portraitImage}
           sanity={sanity}
@@ -212,6 +216,10 @@ const PortraitField = forwardRef(function PortraitField({ existingUrl = "", rati
             name={name}
             faction={faction}
             department={department}
+            line={line}
+            facebook={facebook}
+            discord={discord}
+            instagram={instagram}
             avatarUrl={avatarUrl}
             portraitNode={portraitImage}
             sanity={sanity}

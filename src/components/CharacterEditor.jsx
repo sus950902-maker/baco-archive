@@ -11,6 +11,23 @@ import PortraitField from "./PortraitField"
 
 const fieldClass = "mt-2 w-full border border-black/20 bg-white px-3 py-2 text-sm text-black outline-none focus:border-alert"
 
+const SOCIAL_FIELDS = [
+  ["facebook", "Facebook", "這裡可以貼上你FB的個人檔案連結"],
+  ["discord", "Discord", "這裡可以貼上你Discord社團內建立的討論串連結"],
+  ["instagram", "Instagram", "這裡可以貼上你IG的個人檔案連結"],
+]
+
+function normalizeSocialLink(value) {
+  const text = String(value || "").trim()
+  if (!text) return ""
+  try {
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : ""
+  } catch {
+    return ""
+  }
+}
+
 export default function CharacterEditor({ character, staff = false, onNotice, onSaved, onCancel }) {
   const [name, setName] = useState(character.name === "未命名" ? "" : character.name)
   const faction = character.faction
@@ -21,7 +38,17 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
     if (options.includes(character.department)) return character.department
     return character.faction === "調查員" || character.faction === "議會" ? options[0] : options[options.length - 1]
   })
-  const [bio, setBio] = useState(character.bio || "")
+  const [line, setLine] = useState(character.line || "")
+  const [links, setLinks] = useState(() => ({
+    facebook: character.facebook || "",
+    discord: character.discord || "",
+    instagram: character.instagram || "",
+  }))
+  const [linkOn, setLinkOn] = useState(() => ({
+    facebook: Boolean(character.facebook),
+    discord: Boolean(character.discord),
+    instagram: Boolean(character.instagram),
+  }))
   const [tags, setTags] = useState(() => characterTags(character.tags))
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
@@ -38,12 +65,13 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
     avatarPublicId: character.avatarPublicId || "",
     portraitPublicId: character.portraitPublicId || "",
   })
-  const bioSeeded = useRef(!slim)
+  const lineEdited = useRef(false)
+  const linksEdited = useRef(false)
   const quotaOn = editQuota && !staff
   const tagsSeeded = useRef(false)
   const quotaBlocked = quotaOn && editCount >= 5 && editDay === taipeiDay()
   const departmentChanged = hasDepartment && department !== (character.department || "")
-  const sanity = sanityStat(departmentChanged ? { faction, department } : { ...character, faction, department })
+  const sanity = sanityStat({ ...character, faction, department })
 
   useEffect(() => subscribeSiteControls((controls) => setEditQuota(controls.editQuota)), [])
 
@@ -54,9 +82,15 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
       setFileNo(data.fileNo || "")
       setEditCount(data.editCount || 0)
       setEditDay(data.editDay || "")
-      if (!bioSeeded.current) {
-        bioSeeded.current = true
-        setBio((current) => current || data.bio || "")
+      if (!lineEdited.current) setLine(typeof data.line === "string" ? data.line : "")
+      if (!linksEdited.current) {
+        const next = {
+          facebook: typeof data.facebook === "string" ? data.facebook : "",
+          discord: typeof data.discord === "string" ? data.discord : "",
+          instagram: typeof data.instagram === "string" ? data.instagram : "",
+        }
+        setLinks(next)
+        setLinkOn({ facebook: Boolean(next.facebook), discord: Boolean(next.discord), instagram: Boolean(next.instagram) })
       }
       if (!tagsSeeded.current) {
         tagsSeeded.current = true
@@ -85,6 +119,19 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
       setError("檔案讀取中")
       return
     }
+    const savedLinks = {}
+    for (const [key, label] of [["facebook", "Facebook"], ["discord", "Discord"], ["instagram", "Instagram"]]) {
+      if (!linkOn[key]) {
+        savedLinks[key] = ""
+        continue
+      }
+      const href = normalizeSocialLink(links[key])
+      if (!href) {
+        setError(`請填寫${label}連結`)
+        return
+      }
+      savedLinks[key] = href
+    }
     setBusy(true)
     setError("")
     try {
@@ -92,11 +139,17 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
       const avatarFile = await avatarRef.current?.prepare()
       const patch = {
         name: nextName,
-        bio: bio.trim(),
+        line: line.trim(),
+        ...savedLinks,
         updatedAt: serverTimestamp(),
         tags,
       }
       if (hasDepartment) patch.department = department
+      if (departmentChanged && sanity) {
+        patch.sanity = sanity.value
+        patch.sanityCap = sanity.cap
+        patch.condition = sanity.condition
+      }
       if (avatarFile) {
         setStatus("頭像上傳中")
         const uploaded = await uploadImage(avatarFile)
@@ -214,9 +267,48 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
           </div>
         </div>
         <label className="font-mono text-[11px] tracking-[0.16em] text-ash">
-          角色簡介
-          <textarea value={bio} maxLength={600} disabled={busy} onChange={(event) => setBio(event.target.value)} className={`${fieldClass} min-h-24`} />
+          想說的一句話
+          <input value={line} maxLength={32} disabled={busy} placeholder="滑鼠移上角卡時顯示，不必輸入引號" onChange={(event) => { lineEdited.current = true; setLine(event.target.value) }} className={`${fieldClass} relative z-10`} />
         </label>
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.16em] text-ash">社群圖示</p>
+          <div className="mt-2 flex flex-col gap-3">
+            {SOCIAL_FIELDS.map(([key, label, hint]) => (
+              <div key={key}>
+                <div className="flex items-center gap-3">
+                  <label className="flex w-28 shrink-0 items-center gap-2 font-mono text-[11px] tracking-[0.12em] text-ink">
+                    <input
+                      type="checkbox"
+                      checked={linkOn[key]}
+                      disabled={busy}
+                      onChange={(event) => {
+                        linksEdited.current = true
+                        setLinkOn((current) => ({ ...current, [key]: event.target.checked }))
+                      }}
+                      className="accent-black"
+                    />
+                    {label}
+                  </label>
+                  {linkOn[key] && (
+                    <input
+                      value={links[key]}
+                      disabled={busy}
+                      placeholder="https://"
+                      onChange={(event) => {
+                        linksEdited.current = true
+                        setLinks((current) => ({ ...current, [key]: event.target.value }))
+                      }}
+                      className="min-w-0 flex-1 border border-black/20 bg-white px-3 py-2 text-sm text-black outline-none focus:border-alert"
+                    />
+                  )}
+                </div>
+                {linkOn[key] && (
+                  <p className="mt-1 pl-[7.75rem] font-mono text-[11px] leading-relaxed tracking-wide text-ash">{hint}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
         <ImageField ref={avatarRef} label="兩吋照片" kind="avatar" existingUrl={character.avatarUrl} disabled={busy} />
         {status && <p className="font-mono text-[11px] text-signal">{status}</p>}
         {error && <p className="font-mono text-[11px] text-alert">{error}</p>}
@@ -230,6 +322,10 @@ export default function CharacterEditor({ character, staff = false, onNotice, on
           name={name.trim() || "未命名"}
           faction={faction}
           department={hasDepartment ? department : ""}
+          line={line}
+          facebook={linkOn.facebook ? links.facebook.trim() || "on" : ""}
+          discord={linkOn.discord ? links.discord.trim() || "on" : ""}
+          instagram={linkOn.instagram ? links.instagram.trim() || "on" : ""}
           sanity={sanity}
           tags={tags}
           disabled={busy}

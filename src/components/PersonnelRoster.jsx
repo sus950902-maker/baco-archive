@@ -85,8 +85,10 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
     if (!needle) return true
     const name = (record.name || "").toLowerCase()
     const fileNo = (record.fileNo || "").toLowerCase()
-    const uid = (record.uid || "").toLowerCase()
-    return name.includes(needle) || fileNo.includes(needle) || uid === needle
+    const sanity = sanityStat(record)
+    const anomaly = record.faction === "異常" ? caused[record.id] : null
+    const status = sanity ? sanity.condition : record.faction === "異常" && !(anomaly?.open > 0) ? "收容" : "正常"
+    return name.includes(needle) || fileNo.includes(needle) || status.toLowerCase().includes(needle)
   })
   const ordered = [...visible].sort(filter === "我的檔案" ? byMine : byFileNo)
   const ownedCount = user ? records.filter((record) => record.ownerUid === user.uid).length : 0
@@ -197,8 +199,8 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
         <input
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="搜索名稱、編號或 UID"
-          aria-label="搜索名稱、編號或 UID"
+          placeholder="搜索名稱、編號或狀態"
+          aria-label="搜索名稱、編號或狀態"
           className="w-full min-w-0 border border-black/20 bg-white px-3 py-1.5 font-mono text-xs text-black outline-none focus:border-alert sm:ml-auto sm:w-52"
         />
       </div>
@@ -261,6 +263,10 @@ export default function PersonnelRoster({ user, profile, onNotice, onOpen, onEdi
                 name={record.name}
                 faction={record.faction}
                 department={record.department}
+                line={record.line}
+                facebook={record.facebook}
+                discord={record.discord}
+                instagram={record.instagram}
                 avatarUrl={record.avatarUrl}
                 portraitUrl={record.portraitUrl}
                 portraitX={record.portraitX}

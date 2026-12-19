@@ -69,7 +69,6 @@ export default function CharacterModal({ character, user, staff, onClose, onEdit
             frameClass=""
           />
         </div>
-        {shown.bio && <p className="mt-4 text-sm leading-7 text-ink">{shown.bio}</p>}
         <figure className="mt-5">
           <figcaption className="font-mono text-[10px] tracking-[0.16em] text-ash">兩吋照片</figcaption>
           {shown.avatarUrl ? (
